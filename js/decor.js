@@ -111,6 +111,7 @@ export const DECOR = {
       { at: [6.5, 80], w: 15, d: 7, h: 4.6, rot: .06, col: 0xc9b9a6, roof: 0x4a4f5a, gable: 3.4, win: [['S', -3.5, 1, 1.2, 1.3, 0xf2f0ea], ['S', 2.5, 2.4, .1, 2.2, 0xf2f0ea], ['S', 2.5, 1.5, 4.6, 1.6, 0xc99a8c]] },   // maison de pierre, toit d'ardoise
       { at: [32.6, 62.8], w: 3, d: 2.6, h: 2, rot: -.98, col: 0x7a7168, roof: 0x4a4b50, gable: .9 },                                // cabane
       { px: [258, 232], w: 2.2, d: 5.4, h: 2.5, rot: .5, col: 0xf0efe9 }, { px: [228, 262], w: 2.1, d: 5, h: 2.3, rot: .5, col: 0xe9e8e2 }, { px: [150, 150], w: 2, d: 4.6, h: 1.7, rot: .1, col: 0x8f959c },   // véhicules du parking
+      { at: [-28.4, 38.8], kind: 'car911', w: 4.3, d: 1.66, h: 1.32, rot: .09 },                                                  // la Porsche 911 noire, seule au coin du parking, face à ceux qui arrivent sur la ligne
       ...karts(),
     ],
     paved: [

@@ -8,7 +8,7 @@ import { DECOR, applyDecor } from './decor.js';
 const $ = id => document.getElementById(id), clamp = (x, a, b) => x < a ? a : x > b ? b : x, DT = 1 / 240;
 const COL = [[.13, .86, .32], [1, .58, .04], [1, .13, .1]], GREY = [.55, .56, .6];
 const store = { get(k, d) { try { const v = JSON.parse(localStorage.getItem('corde.' + k)); return v ?? d; } catch { return d; } }, set(k, v) { try { localStorage.setItem('corde.' + k, JSON.stringify(v)); } catch { } } };
-const cfg = Object.assign({ track: 0, rev: 0, mode: 'learn', view: 'helmet', ghost: 'ideal', sens: 1, sound: 1 }, store.get('cfg', {})); if (!cfg.v2) { cfg.v2 = 1; cfg.view = 'helmet'; } // la vue de base est la vue casque (appliquée une fois aux appareils déjà réglés)
+const cfg = Object.assign({ track: 0, rev: 0, mode: 'learn', view: 'helmet', ghost: 'ideal', sens: 1, sound: 1, tilt: 0, auto: 0 }, store.get('cfg', {})); if (!cfg.v2) { cfg.v2 = 1; cfg.view = 'helmet'; } // la vue de base est la vue casque (appliquée une fois aux appareils déjà réglés)
 cfg.rev = 0; // un seul sens : le sens normal de la piste, départ vers la gauche
 const save = () => store.set('cfg', cfg);
 const fmt = t => { if (!t && t !== 0) return '–'; const m = Math.floor(t / 60), s = t - m * 60; return (m ? m + ':' + (s < 10 ? '0' : '') : '') + s.toFixed(2).replace('.', ','); };
@@ -34,7 +34,7 @@ function fit() {
 const local = t => rot ? [t.clientY, innerWidth - t.clientX] : [t.clientX, t.clientY];
 
 // ---------- Circuit ----------
-let T, L, corners, ref, world, lineMesh, best, state = 'gate', demo = false, players = [], me = null, acct = null;
+let T, L, corners, ref, secs = [], secOf, tgt, exs = [], mine = [], world, lineMesh, best, state = 'gate', demo = false, players = [], me = null, acct = null;
 const kart = buildKart(), ghost = buildKart(0x2f7bff); const skids = buildSkids(), lastR = [new THREE.Vector3(), new THREE.Vector3()]; scene.add(kart, ghost, skids); ghost.visible = false;
 const bestKey = p => `best.${p.id}.${cfg.track}.${cfg.rev}`;
 // les records appartiennent au compte, pas au personnage
@@ -43,8 +43,8 @@ function free(o) { o.traverse(m => { m.geometry?.dispose(); const a = m.material
 function loadTrack() {
   if (world) { free(world.root); free(lineMesh); }
   const D = TRACKS[cfg.track], off = D.off[cfg.rev], decor = cfg.rev ? null : DECOR[D.name]; T = applyDecor(P.buildTrack(D.raw, !!cfg.rev), decor); L = P.profile(T, off); L.off = off;
-  corners = C.findCorners(T, L); ref = C.referenceLap(T, L); world = buildWorld(T, L, corners, decor || {}); world.setAds(pubs); scene.fog.color.set(world.horizon); scene.background.set(world.horizon); lineMesh = buildLine(T, L); scene.add(world.root, lineMesh);
-  best = acct ? bestOf(acct) : null; loadHist(); zoomC = null;
+  corners = C.findCorners(T, L); ref = C.referenceLap(T, L); secs = C.findSections(T, corners, ref); secOf = new Int8Array(T.N); secs.forEach(s => secOf.fill(s.k, s.a, s.b)); world = buildWorld(T, L, corners, decor || {}); world.setAds(pubs); scene.fog.color.set(world.horizon); scene.background.set(world.horizon); lineMesh = buildLine(T, L); scene.add(world.root, lineMesh);
+  best = acct ? bestOf(acct) : null; loadHist(); remoteSecRead(store.get(`remoteSec.${cfg.track}.${cfg.rev}`, null)); loadSecs(); zoomC = null;
   mapPath = null; spawn(); menuTexts();
 }
 
@@ -52,10 +52,10 @@ function loadTrack() {
 let car, hint, rec, lapT, lapOn, valid, lapNo, laps = [], offT, lastDebrief = null, lastRec = null, dem = { steer: 0, thr: 0, brk: 0 }, acts = [], lineHit = 0, lineTot = 0, loc, surf, stuck = 0;
 const START = 34;
 function spawn(at) {
-  const i = at ?? T.N - START; car = C.placeKart(T, L, i, at == null ? Math.min(L.v[i], 9) : 3); hint = i; loc = P.locate(T, car.x, car.y, hint); surf = P.surfaceAt(T, loc); lapOn = false; lapT = 0; rec = C.newRec(T.N); valid = true; offT = 0; stuck = 0; lineHit = lineTot = 0; camYaw = car.psi; dem.steer = dem.thr = dem.brk = 0;
+  const i = at ?? T.N - START; car = C.placeKart(T, L, i, at == null ? Math.min(L.v[i], 9) : 3); hint = i; loc = P.locate(T, car.x, car.y, hint); surf = P.surfaceAt(T, loc); lapOn = false; lapT = 0; rec = C.newRec(T.N); valid = true; offT = 0; stuck = 0; lineHit = lineTot = 0; curSec = 0; camYaw = car.psi; dem.steer = dem.thr = dem.brk = 0;
 }
 function start(isDemo) {
-  demo = isDemo; laps = []; lapNo = 0; lastDebrief = null; spawn(); state = 'run'; ui(); initAudio(); toast(isDemo ? 'Démo : observe où et quand il freine' : 'Tour de lancement : le chrono part sur la ligne', 3200);
+  demo = isDemo; laps = []; lapNo = 0; lastDebrief = null; spawn(); state = 'run'; ui(); initAudio(); tiltGo(); toast(isDemo ? 'Démo : observe où et quand il freine' : 'Tour de lancement : le chrono part sur la ligne', 3200);
 }
 const inp = { steer: 0, thr: 0, brk: 0 }, keys = {};
 function tick() {
@@ -63,7 +63,8 @@ function tick() {
   if (demo || state === 'menu') want = P.autopilot(T, L, car, loc);
   else {
     const ks = (keys.ArrowLeft || keys.KeyA ? 1 : 0) - (keys.ArrowRight || keys.KeyD ? 1 : 0);
-    want = { steer: ks || inp.steer, thr: keys.ArrowUp || keys.KeyW ? 1 : inp.thr, brk: keys.ArrowDown || keys.KeyS || keys.Space ? 1 : inp.brk };
+    want = { steer: ks || (+cfg.tilt ? tiltSteer : inp.steer), thr: keys.ArrowUp || keys.KeyW ? 1 : inp.thr, brk: keys.ArrowDown || keys.KeyS || keys.Space ? 1 : inp.brk };
+    if (+cfg.auto) want.thr = want.brk > .05 ? 0 : 1; // gaz automatique : à fond tant qu'on ne freine pas
   }
   const r = (a, b, up, dn) => a + clamp(b - a, -dn * DT, up * DT);
   dem.steer = keys.ArrowLeft || keys.ArrowRight || keys.KeyA || keys.KeyD ? r(dem.steer, want.steer, 3.2, 3.2) : want.steer; dem.thr = r(dem.thr, want.thr, 7, 12); dem.brk = r(dem.brk, want.brk, 6, 12);
@@ -76,7 +77,7 @@ function tick() {
     const fwd = (loc.i - hint + T.N) % T.N < T.N / 2, V = Math.hypot(car.u, car.w);
     if (fwd) {
       if (hint > T.N * .8 && loc.i < T.N * .2) lapDone();
-      if (lapOn) { C.sample(rec, hint, loc.i, T.N, { t: lapT, v: V, n: loc.n, thr: dem.thr, brk: dem.brk, st: dem.steer }); lineTot++; if (Math.abs(loc.n - L.off[loc.i]) < .75) lineHit++; }
+      if (lapOn) { C.sample(rec, hint, loc.i, T.N, { t: lapT, v: V, n: loc.n, thr: dem.thr, brk: dem.brk, st: dem.steer }); lineTot++; if (Math.abs(loc.n - L.off[loc.i]) < .75) lineHit++; const k = secOf[loc.i]; if (k !== curSec) { if (k === curSec + 1) secDone(curSec, rec.t[secs[curSec].b]); curSec = k; } }
     }
     hint = loc.i;
   }
@@ -86,13 +87,14 @@ function lapDone() {
   const over = clamp(loc.s / Math.max(2, car.u), 0, DT);
   if (lapOn && rec.full >= T.N - 4) {
     rec.time = lapT - over; if (state === 'run' && !demo) {
-      const time = rec.time, pr = valid && (!best || time < best.time), tb = trackBest(), tr = pr && (!tb || time < tb.time), d = C.debrief(T, L, corners, rec, ref), w = d.slice().sort((a, b) => b.lost - a.lost)[0];
-      if (time < ref.time * 2.5) { hist.push(rec); if (hist.length > 20) hist.shift(); saveHist(); } lastRec = rec; lastDebrief = { d, time, valid, pr, tr, line: Math.round(100 * lineHit / Math.max(1, lineTot)), n: ++lapNo }; laps.push({ time, valid });
-      if (pr) { best = rec; const q = a => Array.from(a, v => +v.toFixed(3)); store.set(bestKey(acct), { time, t: q(rec.t), v: q(rec.v), n: q(rec.n), thr: q(rec.thr), brk: q(rec.brk), st: q(rec.st) }); sync(); }
-      lapCard(lastDebrief, w);
+      secDone(secs.length - 1, rec.time);
+      const time = rec.time, pr = valid && (!best || time < best.time), tb = trackBest(), tr = pr && (!tb || time < tb.time), d = C.debrief(T, L, corners, rec, tgt, secs), w = worst(rec, d); let ns = false;
+      if (time < ref.time * 2.5) { hist.push(rec); if (hist.length > 20) hist.shift(); saveHist(); ns = keepSecs(rec); if (ns) { saveSecs(); retarget(); } } lastRec = rec; lastDebrief = { d, time, valid, pr, tr, line: Math.round(100 * lineHit / Math.max(1, lineTot)), n: ++lapNo }; laps.push({ time, valid });
+      if (pr) { best = rec; const q = a => Array.from(a, v => +v.toFixed(3)); store.set(bestKey(acct), { time, t: q(rec.t), v: q(rec.v), n: q(rec.n), thr: q(rec.thr), brk: q(rec.brk), st: q(rec.st) }); }
+      if (pr || ns) sync(); lapCard(lastDebrief, w);
     }
   }
-  lapOn = true; lapT = over; rec = C.newRec(T.N); valid = true; lineHit = lineTot = 0;
+  lapOn = true; lapT = over; rec = C.newRec(T.N); valid = true; lineHit = lineTot = 0; curSec = 0;
 }
 // ---------- Historique des tours (pour le coach) : les 20 derniers, par compte, piste et sens ----------
 let hist = [], span = 5, zoomC = null;
@@ -101,6 +103,31 @@ function pack(r) { const N = T.N, a = new Int16Array(N * 6); fields(r).forEach((
 function unpack(d, time) { const N = T.N, u = Uint8Array.from(atob(d), c => c.charCodeAt(0)); if (u.length !== N * 12) return null; const a = new Int16Array(u.buffer), r = C.newRec(N); fields(r).forEach((f, k) => { for (let i = 0; i < N; i++) f[i] = a[k * N + i] / SC[k]; }); r.time = time; r.full = N; r.pk = d; return r; }
 function loadHist() { hist = []; if (!acct) return; const h = store.get(histKey(), null); if (h && h.v === HV) for (const l of h.laps) { try { const r = unpack(l.d, l.time); if (r) hist.push(r); } catch { } } }
 function saveHist() { store.set(histKey(), { v: HV, laps: hist.slice(-20).map(r => ({ time: +r.time.toFixed(3), d: r.pk ||= pack(r) })) }); }
+// ---------- Sections chronométrées : le meilleur passage de chaque compte, section par section ----------
+const SLF = ['t', 'v', 'n', 'thr', 'brk', 'st'], secMem = new Map(), secKey = id => `sec.${id}.${cfg.track}.${cfg.rev}`, secSig = () => secs.map(s => s.a).join('-') + ':' + T.N;
+function packSl(o) { const n = o.t.length, a = new Int16Array(n * 6); SLF.forEach((f, k) => { for (let i = 0; i < n; i++) a[k * n + i] = Math.round(clamp(o[f][i] * SC[k], -32000, 32000)); }); const u = new Uint8Array(a.buffer); let s = ''; for (let i = 0; i < u.length; i += 4096) s += String.fromCharCode(...u.subarray(i, i + 4096)); return btoa(s); }
+function unpackSl(d, n, time) { try { const u = Uint8Array.from(atob(d), c => c.charCodeAt(0)); if (u.length !== n * 12) return null; const a = new Int16Array(u.buffer), o = { time, d }; SLF.forEach((f, k) => { const x = o[f] = new Float32Array(n); for (let i = 0; i < n; i++) x[i] = a[k * n + i] / SC[k]; }); return o; } catch { return null; } }
+// les meilleures sections d'un compte de cet appareil
+function secsOf(id) { if (secMem.has(id)) return secMem.get(id); const h = store.get(secKey(id), null), ok = h && h.sig === secSig(), o = secs.map((s, k) => { const e = ok && h.s[k]; return e ? unpackSl(e.d, s.b - s.a, e.time) : null; }); secMem.set(id, o); return o; }
+function saveSecs() { store.set(secKey(acct.id), { v: 1, sig: secSig(), s: mine.map(e => e && { time: +e.time.toFixed(3), d: e.d ||= packSl(e) }) }); }
+// un tour bouclé améliore-t-il certaines de mes sections ?
+function keepSecs(r) { let ch = false; secs.forEach((s, k) => { const t = C.secTime(r, s, T.N); if (t > .5 && (!mine[k] || t < mine[k].time - .0005)) { mine[k] = C.slice(r, s, T.N); ch = true; } }); return ch; }
+function loadSecs() { secMem.clear(); mine = acct ? secsOf(acct.id) : secs.map(() => null); if (acct) { let ch = false; for (const r of hist) ch = keepSecs(r) || ch; if (best) ch = keepSecs(best) || ch; if (ch) saveSecs(); } retarget(); }
+// le plus rapide de chaque section parmi tous les comptes connus, puis le tour cible qui en découle
+let remoteSec = [], remoteSecT = {};
+function remoteSecRead(rows) { remoteSec = []; remoteSecT = {}; if (!Array.isArray(rows)) return; const sig = secSig(); for (const q of rows) { const s = secs[q.sec]; if (q.sig !== sig || !s) continue; (remoteSecT[q.player] ||= [])[q.sec] = +q.time_s; const sl = q.data && unpackSl(q.data, s.b - s.a, +q.time_s); if (sl && (!remoteSec[q.sec] || sl.time < remoteSec[q.sec].sl.time)) remoteSec[q.sec] = { sl, p: { id: q.player, name: cap(q.player) } }; } }
+function retarget() {
+  const who = people(); exs = secs.map((s, k) => { let o = null; const see = (e, p) => { if (e && (!o || e.time < o.time - .0005)) o = { time: e.time, sl: e, name: p.name, id: p.id, me: p.id === acct?.id }; }; for (const p of who) see((p.id === acct?.id ? mine : secsOf(p.id))[k], p); if (remoteSec[k]) see(remoteSec[k].sl, who.find(p => p.id === remoteSec[k].p.id) || remoteSec[k].p); return o; });
+  tgt = C.target(T, secs, ref, exs);
+}
+// la section la plus coûteuse d'un tour, et dans celle-ci le virage qui coûte le plus
+const worst = (r, d) => { let o = null; secs.forEach((s, k) => { const lost = C.secTime(r, s, T.N) - tgt.sec[k]; if (!o || lost > o.lost) o = { s, lost }; }); return { ...o, c: d.filter(x => o.s.cs.includes(x.c)).sort((a, b) => b.lost - a.lost)[0] }; };
+// à chaque fin de section, son temps s'affiche sous le chrono : violet = record de tous les joueurs, vert = record personnel, sinon l'écart à ton meilleur passage
+let curSec = 0, chipT = 0;
+function secDone(k, tEnd) {
+  const s = secs[k]; if (state !== 'run' || demo || !s) return; const t = tEnd - (s.a ? rec.t[s.a] : 0), my = mine[k], ex = exs[k], e = $('sec'); if (!(t > .5)) return;
+  e.textContent = `S${k + 1}  ${fmt(t)}  ${sgn(t - (my ? my.time : tgt.sec[k]))}`; e.className = !ex || t < ex.time ? 'on rec' : my && t < my.time ? 'on pb' : 'on'; clearTimeout(chipT); chipT = setTimeout(() => { e.className = ''; }, 3400);
+}
 function medal(t) { const d = t - ref.time; return d < .8 ? 'Or' : d < 2 ? 'Argent' : d < 4 ? 'Bronze' : ''; }
 
 // ---------- Affichage ----------
@@ -110,10 +137,11 @@ function camera(dt) {
   const z = zAt(loc.i, loc.f), v = Math.hypot(car.u, car.w);
   if (state === 'menu') { orbit += dt * .05; cam.fov = 46; cam.updateProjectionMatrix(); const a = -1.2 + Math.sin(orbit) * .35, d = 128; cam.position.set(Math.cos(a) * d * .55 - 2, 92, -Math.sin(a) * d * .8); cam.up.set(0, 1, 0); cam.setViewOffset(VW, VH, -VW * .2, 0, VW, VH); cam.lookAt(0, 0, 2); return; }
   cam.clearViewOffset();
+  if (window.__free) { const f = window.__free; cam.fov = f[6] || 40; cam.up.set(0, 1, 0); cam.position.set(f[0], f[2], -f[1]); cam.lookAt(f[3], f[5], -f[4]); cam.updateProjectionMatrix(); return; }   // mise au point : caméra libre
   if (window.__cam) { const [dx, dy, dz] = window.__cam; cam.fov = 40; cam.up.set(0, 1, 0); { const c = Math.cos(car.psi), s = Math.sin(car.psi); cam.position.set(car.x + c * dx - s * dz, z + dy, -(car.y + s * dx + c * dz)); } cam.lookAt(car.x, z + .35, -car.y); cam.updateProjectionMatrix(); return; }
   const slip = Math.atan2(car.w, Math.max(3, car.u)); let e = car.psi + slip * .6 + car.r * .09 - camYaw; e = Math.atan2(Math.sin(e), Math.cos(e)); camYaw += e * Math.min(1, dt * 7.5);
   if (cfg.view === 'top') { cam.fov = 50; cam.up.set(Math.cos(camYaw), 0, -Math.sin(camYaw)); cam.position.set(car.x + Math.cos(camYaw) * 6, z + 30, -(car.y + Math.sin(camYaw) * 6)); cam.lookAt(cam.position.x, 0, cam.position.z); }
-  else if (cfg.view === 'helmet') { cam.up.set(0, 1, 0); cam.fov = window.__fov || 70; const c = Math.cos(car.psi), s = Math.sin(car.psi), a = car.psi + clamp(car.r * .22, -.4, .4); cam.position.set(car.x - c * .26, z + 1.02, -(car.y - s * .26)); cam.lookAt(cam.position.x + Math.cos(a) * 10, z - .7 + zLook(10) * .5, cam.position.z - Math.sin(a) * 10); }
+  else if (cfg.view === 'helmet') { cam.up.set(0, 1, 0); cam.fov = window.__fov || 70; const c = Math.cos(car.psi), s = Math.sin(car.psi), a = car.psi + clamp(car.r * .22, -.4, .4); cam.position.set(car.x - c * .26, z + 1.02, -(car.y - s * .26)); cam.lookAt(cam.position.x + Math.cos(a) * 10, z - (window.__look ?? 1) + zLook(10) * .5, cam.position.z - Math.sin(a) * 10); }
   else { cam.up.set(0, 1, 0); cam.fov = 58 + v * .35; const c = Math.cos(camYaw), s = Math.sin(camYaw), zb = zAt((loc.i - 4 + T.N) % T.N, 0); camP.set(car.x - c * 3.4, Math.max(z, zb * .6 + z * .4) + 2.15, -(car.y - s * 3.7)); cam.position.copy(camP); look.set(car.x + c * 6.5, z + .15 + zLook(8) * .5, -(car.y + s * 6.5)); cam.lookAt(look); }
   cam.updateProjectionMatrix();
 }
@@ -151,59 +179,63 @@ let hudN = 0;
 function hud() {
   const v = Math.hypot(car.u, car.w); txt('spd', String(Math.round(v * 3.6)));
   const a = Math.max(acts[0] || 0, acts[1] || 0, acts[2] || 0), s = $('act'), on = demo || cfg.mode !== 'race'; s.hidden = !on; if (on) { if (s.dataset.a != a) s.dataset.a = a; txt('act', ['Gaz', 'Lève', 'Freine'][a]); }
-  $('pg').style.setProperty('--f', dem.brk > .05 ? 0 : dem.thr); $('pb').style.setProperty('--f', dem.brk); if (demo) $('knob').style.transform = `translateX(${-dem.steer * 52}px)`;
+  $('pg').style.setProperty('--f', dem.brk > .05 ? 0 : dem.thr); $('pb').style.setProperty('--f', dem.brk); $('pl').style.setProperty('--f', dem.brk); if (demo) $('knob').style.transform = `translateX(${-dem.steer * 52}px)`;
   if (++hudN % 4) return; minimap(); txt('time', lapOn ? fmt(lapT) : '0,00');
   const R = cfg.mode === 'race' && best && !demo ? best : ref, d = $('delta'); if (lapOn && lapT > .5 && !demo) { const x = lapT - R.t[loc.i]; txt('delta', sgn(x)); d.className = x <= 0 ? 'good' : 'bad'; } else { txt('delta', demo ? 'Démo' : ' '); d.className = ''; }
   txt('ref', (R === ref ? 'Idéal ' : 'Cible ') + fmt(R.time)); txt('best', best ? 'Toi ' + fmt(best.time) : 'Toi –'); if (!(hudN % 60) || !$('trk')._t) { const tb = trackBest(); txt('trk', tb ? `Piste ${fmt(tb.time)} ${tb.p.name}` : 'Piste –'); }
 }
 let toastT = 0; function toast(s, ms) { $('toast').textContent = s; $('toast').classList.add('on'); clearTimeout(toastT); toastT = setTimeout(() => $('toast').classList.remove('on'), ms); }
 let cardT = 0; function lapCard(q, w) {
-  $('lcTime').textContent = fmt(q.time); $('lcD').textContent = q.valid ? sgn(q.time - ref.time) + ' s sur l\'idéal' : 'Tour non compté'; $('lcM').textContent = q.tr ? 'Record de la piste !' : q.pr ? 'Record personnel' : medal(q.time) && q.valid ? medal(q.time) : ''; $('lcTip').textContent = w && w.lost > .06 ? `${w.c.name} (${sgn(w.lost)} s) : ${w.tip}` : `Tour parfait ou presque. Bravo ${acct.name} !`;
+  $('lcTime').textContent = fmt(q.time); $('lcD').textContent = q.valid ? sgn(q.time - ref.time) + ' s sur l\'idéal' : 'Tour non compté'; $('lcM').textContent = q.tr ? 'Record de la piste !' : q.pr ? 'Record personnel' : medal(q.time) && q.valid ? medal(q.time) : ''; $('lcTip').textContent = w && w.lost > .06 ? `${w.s.name}${w.c && w.s.cs.length > 1 ? ', ' + w.c.c.name.toLowerCase() : ''} (${sgn(w.lost)} s) : ${w.c ? w.c.todo : 'garde plus de vitesse.'}` : `Tour parfait ou presque. Bravo ${acct.name} !`;
   $('lap').classList.add('on'); clearTimeout(cardT); cardT = setTimeout(() => $('lap').classList.remove('on'), 6500); beep(q.pr);
 }
 
-// ---------- Coach : tes derniers tours face à la trajectoire idéale ----------
+// ---------- Coach : tes derniers tours, section par section, face au plus rapide de chaque section ----------
 function drawDebrief() {
-  const all = hist.length, n = Math.min(span || all, all), recs = hist.slice(-n), li = $('dbList');
+  const all = hist.length, n = Math.min(span || all, all), recs = hist.slice(-n), li = $('dbList'), N = T.N;
   document.querySelectorAll('#dbSpan button').forEach(b => { const v = +b.dataset.n; b.setAttribute('aria-pressed', String(v === span)); b.disabled = v > 1 && all < 2; });
   const [g, w, h] = canvas($('dbMap')); $('dbZoom').hidden = zoomC == null; $('dbKey').hidden = zoomC != null || !n; $('dbKeyZ').hidden = zoomC == null;
-  if (!n) { $('dbTitle').textContent = 'Coach'; $('dbSub').textContent = 'Boucle un tour complet : le coach te dira où tu perds du temps et quoi changer, virage par virage.'; li.replaceChildren(); return; }
-  const R = C.coach(T, L, corners, recs, ref), many = n > 1;
+  if (!n) { $('dbTitle').textContent = 'Coach'; $('dbSub').textContent = 'Boucle un tour complet : le coach chronomètre chaque section, te dit où tu perds du temps et quoi changer.'; li.replaceChildren(); return; }
+  const R = C.coach(T, L, corners, secs, recs, tgt), many = n > 1, refName = k => { const q = tgt.who[k]; return q ? (q.me ? 'toi' : q.name) : 'tour idéal'; };
   $('dbTitle').textContent = many ? `${n} derniers tours` : fmt(recs[0].time) + ' s';
-  $('dbSub').textContent = many ? `Moyenne ${fmt(R.mean)} s, meilleur ${fmt(R.best)} s (idéal ${fmt(ref.time)} s). En enchaînant tes meilleurs passages : ${fmt(R.ideal)} s.` : `${sgn(recs[0].time - ref.time)} s sur l'idéal (${fmt(ref.time)} s).`;
+  $('dbSub').textContent = (many ? `Moyenne ${fmt(R.mean)} s, meilleur ${fmt(R.best)} s. ` : '') + `Tes meilleures sections bout à bout : ${fmt(mine.every(Boolean) ? mine.reduce((s, e) => s + e.time, 0) : R.ideal)} s. Référence, le plus rapide de chaque section : ${fmt(tgt.time)} s.`;
   const rank = R.rows.slice().sort((a, b) => b.lost - a.lost), tone = r => { const i = rank.indexOf(r); return r.lost < .06 ? '#12803a' : i === 0 ? '#d6281f' : i < 3 ? '#e07a10' : '#17181c'; };
-  // carte : tout le circuit, ou un virage en gros plan
+  // carte : tout le circuit, ou une section en gros plan
   let f = mapXY(w, h, 22);
-  const Z = zoomC != null ? R.rows[zoomC] : null, inZ = i => !Z || ((i - Z.c.start + T.N) % T.N) <= ((Z.c.end - Z.c.start + T.N) % T.N);
-  if (Z) { let x0 = 1e9, x1 = -1e9, y0 = 1e9, y1 = -1e9; for (let i = Z.c.start; ; i = (i + 1) % T.N) { for (const s of [T.wl[i] + 2, -T.wr[i] - 2]) { const x = T.x[i] + T.nx[i] * s, y = T.y[i] + T.ny[i] * s; x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y); } if (i === Z.c.end) break; }
+  const Z = zoomC != null ? R.rows[zoomC] : null, inZ = i => !Z || (i >= Z.s.a && i < Z.s.b);
+  if (Z) { let x0 = 1e9, x1 = -1e9, y0 = 1e9, y1 = -1e9; for (let q = Z.s.a; q <= Z.s.b; q++) { const i = q % N; for (const s of [T.wl[i] + 2, -T.wr[i] - 2]) { const x = T.x[i] + T.nx[i] * s, y = T.y[i] + T.ny[i] * s; x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y); } }
     const pad = 26, k = Math.min((w - 2 * pad) / (x1 - x0), (h - 2 * pad) / (y1 - y0)), ox = (w - k * (x1 - x0)) / 2, oy = (h - k * (y1 - y0)) / 2; f = (x, y) => [ox + (x - x0) * k, oy + (y1 - y) * k]; f.k = k; }
   g.lineJoin = g.lineCap = 'round';
   const at = (j, n) => f(T.x[j] + T.nx[j] * n, T.y[j] + T.ny[j] * n);
-  const path = (n, a, b) => { g.beginPath(); for (let i = a; i <= b; i++) { const j = i % T.N, p = at(j, n(j)); i === a ? g.moveTo(...p) : g.lineTo(...p); } };
-  for (const [c, x] of [['#fff', 1.2], ['#55555d', 0]]) { g.fillStyle = c; for (let i = 0; i < T.N; i++) { const j = (i + 1) % T.N, W = x / f.k; g.beginPath(); g.moveTo(...at(i, T.wl[i] + W)); g.lineTo(...at(j, T.wl[j] + W)); g.lineTo(...at(j, -T.wr[j] - W)); g.lineTo(...at(i, -T.wr[i] - W)); g.fill(); } }
-  // toutes tes trajectoires, colorées selon ta vitesse par rapport à l'idéal ; la plus récente au-dessus
+  const path = (n, a, b) => { g.beginPath(); for (let i = a; i <= b; i++) { const j = i % N, p = at(j, n(j)); i === a ? g.moveTo(...p) : g.lineTo(...p); } };
+  for (const [c, x] of [['#fff', 1.2], ['#55555d', 0]]) { g.fillStyle = c; for (let i = 0; i < N; i++) { const j = (i + 1) % N, W = x / f.k; g.beginPath(); g.moveTo(...at(i, T.wl[i] + W)); g.lineTo(...at(j, T.wl[j] + W)); g.lineTo(...at(j, -T.wr[j] - W)); g.lineTo(...at(i, -T.wr[i] - W)); g.fill(); } }
+  if (!Z) { g.strokeStyle = '#fff'; g.lineWidth = 2; for (const s of secs) { g.beginPath(); g.moveTo(...at(s.a, T.wl[s.a] + 2.5 / f.k)); g.lineTo(...at(s.a, -T.wr[s.a] - 2.5 / f.k)); g.stroke(); } } // limites des sections
+  // toutes tes trajectoires, colorées selon ta vitesse par rapport à la référence ; la plus récente au-dessus
   g.lineWidth = Z ? (many ? 2.2 : 3.4) : many ? 1.5 : 3; g.globalAlpha = many ? .8 : 1;
-  for (const r of recs) for (let i = 0; i < T.N; i += 3) { if (!inZ(i)) continue; const d = r.v[i] - ref.v[i]; g.strokeStyle = d > -.45 ? '#2fdc62' : d > -1.5 ? '#ffa01e' : '#ff3b2f'; path(k => r.n[k], i, Math.min(i + 3, T.N)); g.stroke(); }
-  g.globalAlpha = 1; g.setLineDash(Z ? [5, 6] : [3, 4]); g.lineWidth = Z ? 2.2 : 1.6; g.strokeStyle = '#fff'; path(i => ref.n[i], 0, T.N); g.stroke(); g.setLineDash([]);
+  for (const r of recs) for (let i = 0; i < N; i += 3) { if (!inZ(i)) continue; const d = r.v[i] - tgt.v[i]; g.strokeStyle = d > -.45 ? '#2fdc62' : d > -1.5 ? '#ffa01e' : '#ff3b2f'; path(k => r.n[k], i, Math.min(i + 3, N)); g.stroke(); }
+  g.globalAlpha = 1; g.setLineDash(Z ? [5, 6] : [3, 4]); g.lineWidth = Z ? 2.2 : 1.6; g.strokeStyle = '#fff'; if (Z) path(i => tgt.n[i], Z.s.a, Z.s.b - 1); else path(i => tgt.n[i], 0, N); g.stroke(); g.setLineDash([]);
   g.font = '700 13px "Barlow Semi Condensed",sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle';
-  if (Z) { // repères du virage : où l'idéal freine (trait blanc), où tu as freiné (points rouges), la corde (jaune)
-    const c = Z.c, mark = (i, n, col, r) => { const p = at(i, n); g.fillStyle = col; g.beginPath(); g.arc(p[0], p[1], r, 0, 7); g.fill(); g.strokeStyle = '#17181c'; g.lineWidth = 1.2; g.stroke(); };
-    if (Z.rb >= 0) { const a = at(Z.rb, T.wl[Z.rb]), b = at(Z.rb, -T.wr[Z.rb]); g.strokeStyle = '#fff'; g.lineWidth = 3; g.beginPath(); g.moveTo(...a); g.lineTo(...b); g.stroke(); g.fillStyle = '#fff'; g.textAlign = 'left'; g.fillText('frein idéal', Math.max(a[0], b[0]) + 6, a[0] > b[0] ? a[1] : b[1]); g.textAlign = 'center'; }
-    recs.forEach((r, q) => { const i = Z.brakes[q]; if (i >= 0) mark(i, r.n[i], '#ff3b2f', 4.5); });
-    mark(c.a, ref.n[c.a], '#ffd21a', 5.5); mark(c.turn, ref.n[c.turn], '#1f6fe0', 5.5);
-  } else R.rows.forEach(r => { const c = r.c, s = c.dir, W = s > 0 ? T.wl : T.wr, p = at(c.a, s * (W[c.a] + 16 / f.k)); g.fillStyle = tone(r); g.beginPath(); g.arc(p[0], p[1], 9.5, 0, 7); g.fill(); g.fillStyle = '#fff'; g.fillText(r.k + 1, p[0], p[1] + .5); });
-  // liste : du plus coûteux au moins coûteux
-  const mx = Math.max(.3, ...R.rows.map(x => x.lost));
-  li.replaceChildren(...rank.map(x => { const e = document.createElement('li'), h3 = document.createElement('b'), t = document.createElement('span'), b = document.createElement('i'), m = document.createElement('small');
-    h3.textContent = x.c.name; t.textContent = sgn(x.lost) + ' s'; b.style.setProperty('--w', clamp(x.lost / mx, 0, 1) * 100 + '%'); const ps = x.txt.map(t => { const p = document.createElement('p'); p.textContent = t; return p; });
-    m.textContent = `${x.vmin} km/h au plus lent (idéal ${x.vref})` + (many ? ` · ton meilleur passage ${sgn(x.best)} s` : ''); e.className = (x.lost < .06 ? 'ok' : '') + (zoomC === x.k ? ' sel' : ''); e.dataset.c = x.k; e.append(h3, t, b, ...ps, m); return e; }));
+  if (Z) { // repères de chaque virage de la section : où la référence freine (trait blanc), où tu as freiné (points rouges), braquage (bleu), corde (jaune)
+    const mark = (i, n, col, r) => { const p = at(i, n); g.fillStyle = col; g.beginPath(); g.arc(p[0], p[1], r, 0, 7); g.fill(); g.strokeStyle = '#17181c'; g.lineWidth = 1.2; g.stroke(); };
+    for (const x of Z.cs) { const c = x.c;
+      if (x.rb >= 0 && inZ(x.rb)) { const a = at(x.rb, T.wl[x.rb]), b = at(x.rb, -T.wr[x.rb]); g.strokeStyle = '#fff'; g.lineWidth = 3; g.beginPath(); g.moveTo(...a); g.lineTo(...b); g.stroke(); g.fillStyle = '#fff'; g.textAlign = 'left'; g.fillText('frein', Math.max(a[0], b[0]) + 6, a[0] > b[0] ? a[1] : b[1]); g.textAlign = 'center'; }
+      recs.forEach((r, q) => { const i = x.brakes[q]; if (i >= 0 && inZ(i)) mark(i, r.n[i], '#ff3b2f', 4.5); });
+      mark(c.a, tgt.n[c.a], '#ffd21a', 5.5); if (inZ(c.turn)) mark(c.turn, tgt.n[c.turn], '#1f6fe0', 5.5); }
+  } else R.rows.forEach(r => { const c = r.s.cs[0], i = c ? c.a : (r.s.a + r.s.b) >> 1, s = c ? c.dir : 1, W = s > 0 ? T.wl : T.wr, p = at(i, s * (W[i] + 16 / f.k)); g.fillStyle = tone(r); g.beginPath(); g.arc(p[0], p[1], 9.5, 0, 7); g.fill(); g.fillStyle = '#fff'; g.fillText(r.k + 1, p[0], p[1] + .5); });
+  // liste : de la section la plus coûteuse à la moins coûteuse
+  const mx = Math.max(.3, ...R.rows.map(x => x.lost)), up = s => s[0].toUpperCase() + s.slice(1);
+  li.replaceChildren(...rank.map(x => { const e = document.createElement('li'), h3 = document.createElement('b'), t = document.createElement('span'), b = document.createElement('i'), m = document.createElement('small'), ex = exs[x.k];
+    h3.textContent = x.s.name; t.textContent = sgn(x.lost) + ' s'; b.style.setProperty('--w', clamp(x.lost / mx, 0, 1) * 100 + '%'); const ps = x.txt.map(t => { const p = document.createElement('p'); p.textContent = t; return p; });
+    m.textContent = `${up(x.s.label)} · ${many ? `moyenne ${fmt(x.avgT)} s, ton meilleur ${fmt(x.time)} s` : fmt(x.time) + ' s'} · référence ${fmt(tgt.sec[x.k])} s (${refName(x.k)})` + (ex && !tgt.who[x.k] ? ` · meilleur joueur : ${ex.me ? 'toi' : ex.name}, ${fmt(ex.time)} s` : '');
+    e.className = (x.lost < .06 ? 'ok' : '') + (zoomC === x.k ? ' sel' : ''); e.dataset.c = x.k; e.append(h3, t, b, ...ps, m); return e; }));
 }
 
 // ---------- Menus ----------
 function ui() {
   if (wantRot() !== rot) fit();
-  app.dataset.s = state; app.classList.toggle('demo', demo); for (const [id, s] of [['gate', 'gate'], ['players', 'players'], ['login', 'login'], ['board', 'board'], ['menu', 'menu'], ['pause', 'pause'], ['debrief', 'debrief'], ['help', 'help']]) $(id).hidden = state !== s; $('hud').hidden = state !== 'run' && state !== 'pause';
-  $('fsHelp').hidden = true; $('lap').classList.remove('on'); if (state !== 'run') { $('toast').classList.remove('on'); inp.steer = inp.thr = inp.brk = 0; touches.clear(); $('knob').style.transform = ''; }
+  app.dataset.s = state; app.classList.toggle('demo', demo); for (const [id, s] of [['gate', 'gate'], ['players', 'players'], ['login', 'login'], ['board', 'board'], ['menu', 'menu'], ['debrief', 'debrief'], ['help', 'help']]) $(id).hidden = state !== s; $('pause').hidden = state !== 'pause' && state !== 'prefs'; $('hud').hidden = state !== 'run' && state !== 'pause';
+  app.classList.toggle('tilt', !!+cfg.tilt); app.classList.toggle('auto', !!+cfg.auto); $('setMsg').textContent = '';
+  $('fsHelp').hidden = true; $('lap').classList.remove('on'); if (state !== 'run') { $('toast').classList.remove('on'); inp.steer = inp.thr = inp.brk = 0; touches.clear(); $('knob').style.transform = ''; $('sec').className = ''; for (const id of ['pg', 'pb', 'pl']) $(id).classList.remove('on'); }
   $('toDb').disabled = !hist.length; kart.cockpit(cfg.view === 'helmet' && state !== 'menu'); document.querySelectorAll('[data-k]').forEach(b => b.setAttribute('aria-pressed', String(cfg[b.dataset.k]) === b.dataset.v)); if (state === 'debrief') drawDebrief(); if (engine) engine.master.gain.setTargetAtTime(state === 'run' && +cfg.sound ? .5 : 0, engine.ctx.currentTime, .05);
 }
 function menuTexts() { $('mInfo').textContent = `${Math.round(T.L)} m, ${corners.length} virages, un pont. Tour idéal ${fmt(ref.time)} s.`; $('mBest').textContent = (best ? `Toi : ${fmt(best.time)} s. ` : 'Pas encore de temps. ') + (me && trackBest() ? `Piste : ${fmt(trackBest().time)} s (${trackBest().p.name}).` : ''); }
@@ -255,7 +287,7 @@ function resume() {
   if (q && q.id && store.get('key', '')) { acct = q; afterLogin(); } else { state = 'login'; $('lgMsg').textContent = ''; ui(); if (!touchDev) $('lgUser').focus(); }
 }
 function afterLogin() { const c = players.find(p => p.id === store.get('char.' + acct.id, '')); if (c) pick(c); else { state = 'players'; drawPlayers(); ui(); } }
-function logout() { store.set('session', null); store.set('key', ''); acct = null; me = null; best = null; hist = []; $('lgPw').value = ''; state = 'login'; ui(); }
+function logout() { store.set('session', null); store.set('key', ''); acct = null; me = null; best = null; hist = []; loadSecs(); $('lgPw').value = ''; state = 'login'; ui(); }
 $('login').addEventListener('submit', async e => {
   e.preventDefault(); const name = $('lgUser').value.trim().replace(/\s+/g, ' '), id = name.toLowerCase(), pw = $('lgPw').value, m = $('lgMsg'), a = store.get('acct.' + id, null);
   if (!/^[\p{L}\p{N}][\p{L}\p{N} '-]{1,19}$/u.test(name)) { m.textContent = 'Écris ton prénom (2 à 20 lettres).'; return; }
@@ -277,7 +309,12 @@ async function sync() {
   remote = {}; remoteAv = {}; for (const q of rows) { remote[`${q.player}.${q.track}.${q.rev}`] = +q.time_s; if (q.avatar) remoteAv[q.player] = q.avatar; } store.set('remote', remote); store.set('remoteAv', remoteAv);
   const k = store.get('key', ''); // mes temps faits hors ligne ou avant le branchement
   if (acct && me && k) for (let tr = 0; tr < TRACKS.length; tr++) for (const rv of [0, 1]) { const b = store.get(`best.${acct.id}.${tr}.${rv}`, null), id = `${acct.id}.${tr}.${rv}`; if (b && b.time && (!(remote[id] <= b.time + .0005) || remoteAv[acct.id] !== me.id)) { if (await rpc('corde_submit', { p_player: acct.id, p_secret: k, p_track: tr, p_rev: rv, p_time: +b.time.toFixed(3), p_avatar: me.id }) === 'ok') { remote[id] = Math.min(remote[id] || 1e9, +b.time.toFixed(3)); remoteAv[acct.id] = me.id; } } }
-  if (state === 'menu') menuTexts(); if (state === 'board') drawBoard(); if (state === 'players') drawPlayers();
+  // sections : les temps de tous, et le passage du plus rapide de chaque section pour servir d'exemple
+  const sr = await rpc('corde_sections', { p_track: cfg.track, p_rev: +cfg.rev });
+  if (Array.isArray(sr)) { store.set(`remoteSec.${cfg.track}.${cfg.rev}`, sr); remoteSecRead(sr); const got = (acct && remoteSecT[acct.id]) || [];
+    if (acct && k && mine.some((e, i) => e && !(got[i] <= e.time + .0005))) await rpc('corde_section_submit', { p_player: acct.id, p_secret: k, p_track: cfg.track, p_rev: +cfg.rev, p_sig: secSig(), p_times: mine.map(e => e ? +e.time.toFixed(3) : null), p_data: mine.map(e => e ? (e.d ||= packSl(e)) : null) });
+    retarget(); }
+  if (state === 'menu') menuTexts(); if (state === 'board') drawBoard(); if (state === 'players') drawPlayers(); if (state === 'debrief') drawDebrief();
 }
 // tous les comptes connus : ceux de cet appareil et ceux du classement partagé, avec leur personnage
 const people = () => { const m = new Map(); for (const k of Object.keys(remote)) { const id = k.split('.').slice(0, -2).join('.'); m.set(id, { id, name: cap(id) }); } for (const a of store.get('accts', [])) m.set(a.id, a); if (acct) m.set(acct.id, acct); return [...m.values()]; };
@@ -288,9 +325,12 @@ function drawBoard() {
   const rows = people().map(p => { const t = timeOf(p); return { p, b: t && { time: t } }; }).sort((a, b) => (a.b ? a.b.time : 1e9) - (b.b ? b.b.time : 1e9)), top = rows[0] && rows[0].b;
   $('bdSub').textContent = `${TRACKS[cfg.track].name}. Idéal ${fmt(ref.time)} s. ${online ? 'Classement partagé.' : 'Records de cet appareil.'}`;
   $('bdList').replaceChildren(...rows.map(({ p, b }, i) => { const li = document.createElement('li'), n = document.createElement('i'), im = new Image(), h = document.createElement('b'), t = document.createElement('span'), g = document.createElement('small'), c = charOf(p); n.textContent = b ? i + 1 : '–'; im.src = c ? c.src : initial(p); im.alt = ''; im.style.borderColor = c ? c.color : '#3a3d44'; h.textContent = p.name; t.textContent = b ? fmt(b.time) + ' s' : 'Pas de temps'; g.textContent = b ? (i ? sgn(b.time - top.time) : 'Record de la piste') : ''; if (p.id === acct?.id) li.className = 'me'; li.append(n, im, h, g, t); return li; }));
+  // le meilleur de chaque section, tous comptes confondus
+  $('bdSecT').textContent = 'Le plus rapide de chaque section' + (exs.length && exs.every(Boolean) ? ` (bout à bout : ${fmt(exs.reduce((s, e) => s + e.time, 0))} s)` : '');
+  $('bdSec').replaceChildren(...secs.map((s, k) => { const li = document.createElement('li'), a = document.createElement('i'), h = document.createElement('b'), g = document.createElement('small'), t = document.createElement('span'), ex = exs[k], my = mine[k]; a.textContent = 'S' + (k + 1); h.textContent = ex ? ex.name : '–'; g.textContent = s.label + (my && ex && !ex.me ? ` · toi ${sgn(my.time - ex.time)} s` : ''); t.textContent = ex ? fmt(ex.time) + ' s' : 'Pas de temps'; if (ex?.me) li.className = 'me'; li.append(a, h, g, t); return li; }));
 }
 function pick(p) {
-  setTimeout(sync, 0); me = p; cfg.player = p.id; save(); store.set('char.' + acct.id, p.id); best = bestOf(acct); loadHist(); kart.paint(p.color, p.helmet, p.num, p.src); for (const id of ['whoImg', 'hudImg']) { $(id).src = p.src; $(id).style.borderColor = p.color; } $('whoName').textContent = acct.name;
+  setTimeout(sync, 0); me = p; cfg.player = p.id; save(); store.set('char.' + acct.id, p.id); best = bestOf(acct); loadHist(); loadSecs(); kart.paint(p.color, p.helmet, p.num, p.src); for (const id of ['whoImg', 'hudImg']) { $(id).src = p.src; $(id).style.borderColor = p.color; } $('whoName').textContent = acct.name;
   demo = false; state = 'menu'; spawn(); menuTexts(); ui();
 }
 let back = 'menu';
@@ -299,20 +339,22 @@ document.addEventListener('click', e => {
   const b = e.target.closest('button'); if (!b) return; initAudio();
   if (b.dataset.p) { pick(players[+b.dataset.p]); return; }
   if (b.dataset.n) { span = +b.dataset.n; drawDebrief(); return; }
-  if (b.dataset.k) { const k = b.dataset.k, v = b.dataset.v, num = typeof cfg[k] === 'number'; cfg[k] = num ? +v : v; save(); if (k === 'rev' || k === 'track') loadTrack(); ui(); return; }
-  const f = { go: () => start(false), demo: () => start(true), pauseB: () => { state = 'pause'; ui(); }, resume: () => { state = 'run'; ui(); }, again: () => { const d = demo; start(d); }, quit: () => { state = 'menu'; demo = false; spawn(); menuTexts(); ui(); }, toDb: () => { back = 'pause'; zoomC = null; state = 'debrief'; ui(); }, coachB: () => { back = 'menu'; zoomC = null; state = 'debrief'; ui(); }, dbZoom: () => { zoomC = null; drawDebrief(); }, fsB: fullscreen, fsB2: fullscreen, fsClose: () => { $('fsHelp').hidden = true; }, lap: () => { back = 'run'; zoomC = null; span = 1; state = 'debrief'; ui(); }, dbClose: () => { if (back === 'menu') start(false); else { state = back === 'run' ? 'run' : 'pause'; ui(); } }, dbQuit: () => f.quit(), boardB: () => { state = 'board'; drawBoard(); ui(); sync(); }, bdClose: () => { state = 'menu'; ui(); }, acctB: logout, who: () => { state = 'players'; drawPlayers(); ui(); }, howB: () => { back = 'menu'; state = 'help'; ui(); }, hClose: () => { state = 'menu'; ui(); }, introB: () => { introPrime(); intro(); }, viewB: () => { const o = ['chase', 'helmet', 'top']; cfg.view = o[(o.indexOf(cfg.view) + 1) % 3]; save(); ui(); }, resetB: () => { spawn((hint - 6 + T.N) % T.N); toast('Remis en piste : le chrono repart à la ligne', 1800); } }; f[b.id]?.();
+  if (b.dataset.k) { const k = b.dataset.k, v = b.dataset.v, num = typeof cfg[k] === 'number'; cfg[k] = num ? +v : v; save(); if (k === 'rev' || k === 'track') loadTrack(); ui(); if (k === 'tilt' && cfg.tilt) tiltAsk(); return; }
+  const f = { go: () => start(false), demo: () => start(true), pauseB: () => { state = 'pause'; ui(); }, resume: () => { state = 'run'; ui(); tiltGo(); }, setB: () => { state = 'prefs'; ui(); }, setClose: () => { state = 'menu'; ui(); }, again: () => { const d = demo; start(d); }, quit: () => { state = 'menu'; demo = false; spawn(); menuTexts(); ui(); }, toDb: () => { back = 'pause'; zoomC = null; state = 'debrief'; ui(); }, coachB: () => { back = 'menu'; zoomC = null; state = 'debrief'; ui(); }, dbZoom: () => { zoomC = null; drawDebrief(); }, fsB: fullscreen, fsB2: fullscreen, fsClose: () => { $('fsHelp').hidden = true; }, lap: () => { back = 'run'; zoomC = null; span = 1; state = 'debrief'; ui(); }, dbClose: () => { if (back === 'menu') start(false); else { state = back === 'run' ? 'run' : 'pause'; ui(); } }, dbQuit: () => f.quit(), boardB: () => { state = 'board'; drawBoard(); ui(); sync(); }, bdClose: () => { state = 'menu'; ui(); }, acctB: logout, who: () => { state = 'players'; drawPlayers(); ui(); }, howB: () => { back = 'menu'; state = 'help'; ui(); }, hClose: () => { state = 'menu'; ui(); }, introB: () => { introPrime(); intro(); }, viewB: () => { const o = ['chase', 'helmet', 'top']; cfg.view = o[(o.indexOf(cfg.view) + 1) % 3]; save(); ui(); }, resetB: () => { spawn((hint - 6 + T.N) % T.N); toast('Remis en piste : le chrono repart à la ligne', 1800); } }; f[b.id]?.();
 });
 
 // ---------- Commandes tactiles ----------
 const touches = new Map(), SENS = [.75, 1, 1.35];
 const inUi = t => t.closest?.('button,.panel');
 function steerFrom(dx) { const x = clamp(dx / 58, -1, 1) * 1; const m = Math.min(1, Math.abs(x) * SENS[cfg.sens]); inp.steer = -Math.sign(x) * Math.pow(m, 1.45); $('knob').style.transform = `translateX(${x * 52}px)`; }
+// Les pédales : au pouce droit, Frein puis Gaz. En gaz automatique, tout le côté droit freine.
+// En inclinant le téléphone, les deux pouces sont libres : frein à gauche, gaz à droite (ou frein des deux côtés en gaz automatique).
 function pedals() {
-  let g = 0, b = 0; for (const t of touches.values()) if (t.kind === 'p') { const R = t.x > VW - insetR() - $('pg').offsetWidth - 26, el = R ? $('pg') : $('pb'), bot = VH - 10, pr = clamp((bot - t.y) / (el.offsetHeight * .5), .35, 1); if (R) g = Math.max(g, pr); else b = Math.max(b, pr); }
-  inp.thr = g; inp.brk = b; $('pg').classList.toggle('on', g > 0); $('pb').classList.toggle('on', b > 0);
+  let g = 0, b = 0; for (const t of touches.values()) if (t.kind === 'p') { const left = t.x < VW / 2, R = t.x > VW - insetR() - $('pg').offsetWidth - 26, gas = !+cfg.auto && (+cfg.tilt ? !left : R), pr = clamp((VH - 10 - t.y) / 60, .35, 1); if (gas) g = Math.max(g, pr); else b = Math.max(b, pr); }
+  inp.thr = g; inp.brk = b; $('pg').classList.toggle('on', g > 0); $('pb').classList.toggle('on', b > 0); $('pl').classList.toggle('on', b > 0);
 }
 const insetR = () => VW - $("pedals").offsetLeft - $("pedals").offsetWidth;
-function down(id, x, y) { if (x < VW * .45) { for (const t of touches.values()) if (t.kind === 's') return; touches.set(id, { kind: 's', x0: x }); const j = $('joy'); j.style.left = clamp(x - 75, 4, VW * .45 - 130) + 'px'; j.classList.add('on'); steerFrom(0); } else { touches.set(id, { kind: 'p', x, y }); pedals(); } }
+function down(id, x, y) { if (!+cfg.tilt && x < VW * .45) { for (const t of touches.values()) if (t.kind === 's') return; touches.set(id, { kind: 's', x0: x }); const j = $('joy'); j.style.left = clamp(x - 75, 4, VW * .45 - 130) + 'px'; j.classList.add('on'); steerFrom(0); } else { touches.set(id, { kind: 'p', x, y }); pedals(); } }
 function move(id, x, y) { const t = touches.get(id); if (!t) return; if (t.kind === 's') { let d = x - t.x0; if (Math.abs(d) > 74) t.x0 = x - Math.sign(d) * 74; steerFrom(x - t.x0); } else { t.x = x; t.y = y; pedals(); } }
 function up(id) { const t = touches.get(id); if (!t) return; touches.delete(id); if (t.kind === 's') { steerFrom(0); inp.steer = 0; const j = $('joy'); j.style.left = ''; j.classList.remove('on'); } else pedals(); }
 const opt = { passive: false };
@@ -323,6 +365,29 @@ app.addEventListener('mousedown', e => { if (state === 'run' && !demo && !inUi(e
 for (const n of ['gesturestart', 'dblclick', 'contextmenu']) document.addEventListener(n, e => e.preventDefault(), opt);
 addEventListener('keydown', e => { if (state === 'gate' || state === 'login') return; if (e.code === 'Escape' && state === 'run') { state = 'pause'; ui(); } if (/Arrow|Space/.test(e.code) && state === 'run') e.preventDefault(); keys[e.code] = 1; }); addEventListener('keyup', e => { keys[e.code] = 0; });
 document.addEventListener('visibilitychange', () => { if (document.hidden && state === 'run') { state = 'pause'; ui(); } });
+
+// ---------- Volant par inclinaison : on tourne le téléphone comme un volant ----------
+// L'angle vient de la pesanteur vue par le téléphone : il vaut zéro quand l'écran est à l'horizontale devant soi, quel que soit le côté où pointe le haut du téléphone.
+let tiltSteer = 0, tiltOn = false, tiltSeen = 0; const TILT = [36, 28, 21]; // degrés pour braquer à fond, selon le réglage Direction
+export function tiltAngle(beta, gamma) { const b = beta * Math.PI / 180, g = gamma * Math.PI / 180, dx = Math.cos(b) * Math.sin(g), dy = -Math.sin(b); return Math.hypot(dx, dy) < .25 ? null : Math.atan2(Math.sign(dx) * dy, Math.abs(dx)) * 180 / Math.PI; }
+function onTilt(e) {
+  if (e.beta == null || e.gamma == null) return; tiltSeen = performance.now(); const a = tiltAngle(e.beta, e.gamma); if (a == null) { tiltSteer *= .9; return; } // téléphone posé à plat : pas de volant
+  const x = clamp(a / TILT[cfg.sens], -1, 1), m = Math.max(0, Math.abs(x) - .04) / .96; tiltSteer += (-Math.sign(x) * Math.pow(m, 1.2) - tiltSteer) * .5;
+}
+// L'iPhone demande l'accord du joueur, et seulement pendant un toucher : à appeler depuis un bouton. Rend 'ok', 'none' (pas de capteur) ou 'denied'.
+async function armTilt() {
+  if (!+cfg.tilt || tiltOn) return 'ok'; const D = window.DeviceOrientationEvent; if (!D) return 'none';
+  try { if (typeof D.requestPermission === 'function' && await D.requestPermission() !== 'granted') return 'denied'; } catch { return 'denied'; }
+  if (!tiltOn) { addEventListener('deviceorientation', onTilt); tiltOn = true; } return 'ok';
+}
+// au départ et à la reprise : si le téléphone ne suit pas, on rend le volant au pouce plutôt que de laisser le kart sans direction
+function tiltGo() { if (+cfg.tilt) armTilt().then(r => { if (r !== 'ok') { cfg.tilt = 0; save(); ui(); toast('Inclinaison indisponible : volant au pouce', 3500); } }); }
+async function tiltAsk() {
+  const off = s => { cfg.tilt = 0; save(); ui(); $('setMsg').textContent = s; }, none = 'Cet appareil ne donne pas son inclinaison : le volant reste au pouce.', r = await armTilt();
+  if (r === 'denied') return off('L\'accès aux mouvements du téléphone a été refusé. Ferme complètement le jeu, rouvre-le, puis touche Autoriser quand le téléphone le demande.');
+  if (r === 'none') return off(none);
+  const t0 = performance.now(); setTimeout(() => { if (+cfg.tilt && tiltSeen < t0) off(none); }, 1500);
+}
 
 // ---------- Son ----------
 let engine = null;
@@ -349,7 +414,7 @@ function frame(now) {
   kart.updateMatrixWorld(); for (const k of [0, 1]) { const p = kart.rear(k ? 1 : -1); if (state === 'run' && surf.out < 0 && (car.lock || car.slide > .25) && Math.hypot(car.u, car.w) > 3) skids.mark(lastR[k], p); lastR[k].copy(p); }
   paint(); ghostPose(lapT); camera(dt); if (state === 'run' || state === 'pause') hud(); sound(); renderer.render(scene, cam);
 }
-window.__game = { get ads() { return world.ads.map(g => g.info); }, bench(n = 120) { const gl = renderer.getContext(), px = new Uint8Array(4); renderer.render(scene, cam); gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px); const t0 = performance.now(); for (let q = 0; q < n; q++) renderer.render(scene, cam); gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px); return { ms: +((performance.now() - t0) / n).toFixed(3), calls: renderer.info.render.calls, tris: renderer.info.render.triangles, geo: renderer.info.memory.geometries, tex: renderer.info.memory.textures, px: renderer.getPixelRatio() }; }, at(i) { i = ((i % T.N) + T.N) % T.N; Object.assign(car, C.placeKart(T, L, i)); hint = i; }, get s() { return { state, lapT, lapNo, laps, v: car.u, i: loc.i, n: loc.n, out: surf.out, slide: car.slide, best: best?.time, ref: ref.time, corners, lastDebrief, calls: renderer.info.render, inp, dem, rot, VW, VH }; }, tick(n) { for (let q = 0; q < n; q++) tick(); }, bot(sc, n) { const o = L.v; const f = L.v.map(v => v * sc); for (let q = 0; q < n && state === 'run'; q++) { L.v = f; const a = P.autopilot(T, L, car, loc); L.v = o; Object.assign(inp, a); tick(); } Object.assign(inp, { steer: 0, thr: 0, brk: 0 }); } };
+window.__game = { get gl() { return { scene, cam, renderer, THREE }; }, get ads() { return world.ads.map(g => g.info); }, bench(n = 120) { const gl = renderer.getContext(), px = new Uint8Array(4); renderer.render(scene, cam); gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px); const t0 = performance.now(); for (let q = 0; q < n; q++) renderer.render(scene, cam); gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px); return { ms: +((performance.now() - t0) / n).toFixed(3), calls: renderer.info.render.calls, tris: renderer.info.render.triangles, geo: renderer.info.memory.geometries, tex: renderer.info.memory.textures, px: renderer.getPixelRatio() }; }, at(i) { i = ((i % T.N) + T.N) % T.N; Object.assign(car, C.placeKart(T, L, i)); hint = i; }, get secs() { return { secs, tgt, mine, exs, hist }; }, tilt(b, g) { onTilt({ beta: b, gamma: g }); return tiltSteer; }, get s() { return { state, lapT, lapNo, laps, v: car.u, i: loc.i, n: loc.n, out: surf.out, slide: car.slide, best: best?.time, ref: ref.time, corners, lastDebrief, calls: renderer.info.render, inp, dem, rot, VW, VH }; }, tick(n) { for (let q = 0; q < n; q++) tick(); }, bot(sc, n) { const o = L.v; const f = L.v.map(v => v * sc); for (let q = 0; q < n && state === 'run'; q++) { L.v = f; const a = P.autopilot(T, L, car, loc); L.v = o; Object.assign(inp, a); tick(); } Object.assign(inp, { steer: 0, thr: 0, brk: 0 }); } };
 addEventListener('resize', fit); addEventListener('orientationchange', () => setTimeout(fit, 250));
 loadTrack(); fit(); ui(); $('load').remove(); requestAnimationFrame(frame); { const p = store.get('pass', ''); if (p) enter(p, true); else introFetch(); }
 const standalone = navigator.standalone || matchMedia('(display-mode: standalone)').matches || matchMedia('(display-mode: fullscreen)').matches; let framed = true; try { framed = window.top !== window; } catch { }

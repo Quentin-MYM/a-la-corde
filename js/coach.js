@@ -59,25 +59,53 @@ export function actions(T, L, i0, v, count, out) {
 const m1 = x => x.toFixed(1).replace('.', ','), kmh = x => Math.round(x * 3.6);
 // Le texte de chaque conseil, à partir de sa mesure (moyenne sur les tours analysés)
 const TIP = {
-  off: () => 'Tu sors de la piste. Arrive moins vite et vise d\'abord la corde.',
+  off: () => 'Tu sors de la piste et tu y perds du temps. Arrive moins vite et vise d\'abord la corde.',
   brakeTurn: v => `Tu freines encore en tournant, sur ${Math.round(v)} m : le frein n'agit que sur l'arrière, qui se dérobe. Freine fort en ligne droite, relâche, puis tourne.`,
-  noBrake: () => 'Pas besoin de freiner ici : lève juste le pied, le kart ralentit seul.',
-  early: v => `Tu freines ${Math.round(v)} m trop tôt. Repousse ton repère de freinage.`,
-  late: v => `Tu freines ${Math.round(v)} m trop tard : tu élargis et tu perds la sortie.`,
+  noBrake: (v, q) => q ? `Tu freines ici, pas ${q} : lève juste le pied, le kart ralentit seul.` : 'Pas besoin de freiner ici : lève juste le pied, le kart ralentit seul.',
+  early: (v, q) => q ? `Tu freines ${Math.round(v)} m plus tôt que ${q}. Repousse ton repère de freinage.` : `Tu freines ${Math.round(v)} m trop tôt. Repousse ton repère de freinage.`,
+  late: (v, q) => `Tu freines ${Math.round(v)} m ${q ? 'plus tard que ' + q : 'trop tard'} : tu élargis et tu perds la sortie.`,
   coast: v => `Tu lèves le pied ${Math.round(v)} m avant le freinage. Reste à fond jusqu'à ton repère, puis freine franchement.`,
   needBrake: () => 'Il manque un vrai coup de frein, court et en ligne droite.',
-  turnIn: v => `Entrée trop serrée de ${m1(v)} m. Pars plus large, au cône bleu.`,
-  miss: v => `Corde manquée de ${m1(v)} m. Vise le cône jaune.`,
-  slow: v => `Trop lent au milieu : ${Math.round(v * 3.6)} km/h de moins que l'idéal.`,
-  gasLate: v => `Tu remets les gaz ${Math.round(v)} m trop tard.`,
-  exit: v => `Tu ne prends pas toute la largeur en sortie. Laisse filer le kart sur ${m1(v)} m de plus.`,
-  partGas: v => `Tu n'es pas à fond sur ${Math.round(v)} m où la ligne est verte.`,
+  turnIn: (v, q) => q ? `À l'entrée, tu es ${m1(v)} m plus à l'intérieur que ${q}. Pars plus large.` : `Entrée trop serrée de ${m1(v)} m. Pars plus large, au cône bleu.`,
+  miss: (v, q) => q ? `Tu passes ${m1(v)} m plus loin de la corde que ${q}.` : `Corde manquée de ${m1(v)} m. Vise le cône jaune.`,
+  slow: (v, q) => `Trop lent au milieu : ${Math.round(v * 3.6)} km/h de moins que ${q || 'l\'idéal'}.`,
+  gasLate: (v, q) => `Tu remets les gaz ${Math.round(v)} m ${q ? 'plus tard que ' + q : 'trop tard'}.`,
+  exit: (v, q) => q ? `En sortie, tu restes ${m1(v)} m plus à l'intérieur que ${q}. Laisse filer le kart.` : `Tu ne prends pas toute la largeur en sortie. Laisse filer le kart sur ${m1(v)} m de plus.`,
+  partGas: (v, q) => q ? `Tu lèves le pied sur ${Math.round(v)} m de plus que ${q}.` : `Tu n'es pas à fond sur ${Math.round(v)} m où la ligne est verte.`,
   wobble: () => 'Trop de coups de volant : un seul geste, puis tiens-le. Chaque correction fait glisser les pneus et freine le kart.',
 };
-// Un tour comparé au tour de référence, virage par virage
-export function debrief(T, L, corners, rec, ref) {
+// ---------- Sections chronométrées ----------
+// Une section regroupe les virages qui s'enchaînent : ce que tu gagnes dans l'un, tu peux le perdre dans le suivant, seul le temps de l'ensemble compte.
+// Entre deux virages, la limite n'est gardée que si le tour de référence y roule à fond assez longtemps (2,5 s, avant et après) : là, ils sont indépendants.
+// La ligne de départ est toujours une limite, pour que les sections d'un tour s'additionnent exactement.
+export function findSections(T, corners, ref) {
+  const { N } = T, step = i => { const j = (i + 1) % N, x = ref.t[j] - ref.t[i]; return j ? x : x + ref.time; };
+  const run = (b, dir) => { let s = 0; for (let q = 0, i = dir < 0 ? (b - 1 + N) % N : b; q < N && ref.thr[i] > .9; q++, i = (i + dir + N) % N) s += step(i); return s; };
+  const cuts = new Set([0]); for (const c of corners) { const b = c.end; if (Math.min(b, N - b) < 16) continue; if (run(b, -1) + run(b, 1) >= 2.5) cuts.add(b); }
+  const B = [...cuts].sort((a, b) => a - b), list = n => n.length < 2 ? 'virage ' + n[0] : n.length === 2 ? `virages ${n[0]} et ${n[1]}` : `virages ${n[0]} à ${n[n.length - 1]}`;
+  return B.map((a, k) => { const b = B[k + 1] ?? N, cs = corners.filter(c => c.a >= a && c.a < b); return { k, a, b, cs, name: 'Section ' + (k + 1), label: cs.length ? list(cs.map(c => corners.indexOf(c) + 1)) : 'ligne droite' }; });
+}
+const tAt = (r, i, N) => i <= 0 ? 0 : i >= N ? r.time : r.t[i];
+export const secTime = (r, s, N) => tAt(r, s.b, N) - tAt(r, s.a, N);
+const FIELDS = ['t', 'v', 'n', 'thr', 'brk', 'st'];
+// Le passage d'un tour dans une section : de quoi le rejouer et le comparer (le temps repart de zéro)
+export function slice(r, s, N) { const len = s.b - s.a, t0 = tAt(r, s.a, N), o = { time: secTime(r, s, N) }; for (const f of FIELDS) { const a = o[f] = new Float32Array(len); for (let q = 0; q < len; q++) a[q] = r[f][s.a + q] - (f === 't' ? t0 : 0); } return o; }
+// Tour cible : pour chaque section, le passage le plus rapide connu, calcul idéal ou meilleur joueur (ex[k] = { time, sl, name, me } ou rien)
+export function target(T, secs, ref, ex) {
+  const { N } = T, g = newRec(N); g.who = []; g.sec = []; let t0 = 0;
+  secs.forEach((s, k) => {
+    const e = ex[k], rt = secTime(ref, s, N), use = !!e && e.time < rt - .0005, r0 = tAt(ref, s.a, N);
+    for (let i = s.a; i < s.b; i++) { const q = i - s.a; for (const f of FIELDS) g[f][i] = use ? e.sl[f][q] : ref[f][i]; g.t[i] = t0 + (use ? e.sl.t[q] : ref.t[i] - r0); }
+    g.who[k] = use ? e : null; g.sec[k] = use ? e.time : rt; t0 += g.sec[k];
+  });
+  g.time = t0; g.full = N; return g;
+}
+
+// Un tour comparé à la référence (tour idéal ou tour cible), virage par virage
+export function debrief(T, L, corners, rec, ref, secs) {
   const { N } = T, dt = (r, a, b) => { const x = r.t[b] - r.t[a]; return b >= a ? x : x + r.time; }, gap = (a, b) => ((b - a) % N + N + N / 2) % N - N / 2;
   return corners.map(c => {
+    const w = secs && ref.who ? ref.who[secs.findIndex(s => s.cs.includes(c))] : null, q = w ? (w.me ? 'sur ton meilleur passage' : w.name) : '';
     const lost = dt(rec, c.start, c.end) - dt(ref, c.start, c.end), zone = f => { for (let i = c.start, q = 0; i !== c.end && q < N; i = (i + 1) % N, q++) if (f(i)) return i; return -1; };
     const toA = i => gap(i, c.a) > -3, bk = r => zone(i => toA(i) && r.brk[i] > .2), pb = bk(rec), rb = bk(ref);
     let pm = c.start, rm = c.start; zone(i => { if (rec.v[i] < rec.v[pm]) pm = i; if (ref.v[i] < ref.v[rm]) rm = i; });
@@ -85,9 +113,9 @@ export function debrief(T, L, corners, rec, ref) {
     const pg = re(rec, pm), rg = re(ref, rm), dv = rec.v[pm] - ref.v[rm];
     const miss = c.dir * (ref.n[c.a] - rec.n[c.a]), turnIn = c.dir * (rec.n[c.turn] - ref.n[c.turn]); // > 0 : loin de la corde / trop à l'intérieur à l'entrée
     const x = (c.a + 14) % N, exit = c.dir * (rec.n[x] - ref.n[x]);
-    let off = 0, bt = 0; zone(i => { const o = Math.max(rec.n[i] - T.wl[i], -rec.n[i] - T.wr[i]); off = Math.max(off, o); if (rec.brk[i] > .35 && Math.abs(rec.st[i]) > .45) bt++; });
+    let off = 0, offR = 0, bt = 0; zone(i => { off = Math.max(off, rec.n[i] - T.wl[i], -rec.n[i] - T.wr[i]); offR = Math.max(offR, ref.n[i] - T.wl[i], -ref.n[i] - T.wr[i]); if (rec.brk[i] > .35 && Math.abs(rec.st[i]) > .45) bt++; });
     const tips = []; // [importance, type, mesure]
-    if (off > .5) tips.push([9, 'off', off]);
+    if (off > .5 && off > offR + .5) tips.push([9, 'off', off]); // sortir de la piste n'est un défaut que si le plus rapide, lui, y reste
     if (bt > 3) tips.push([2.6 + bt * .12, 'brakeTurn', bt * T.ds]);
     if (pb >= 0 && rb < 0) tips.push([3 + rec.brk[pb], 'noBrake', 1]);
     if (pb >= 0 && rb >= 0) { const g = gap(rb, pb) * T.ds; if (g < -4) tips.push([2 - g * .25, 'early', -g]); if (g > 3 && rec.v[rb] > ref.v[rb] - .6) tips.push([2 + g * .4, 'late', g]); }
@@ -102,22 +130,32 @@ export function debrief(T, L, corners, rec, ref) {
     if (gas > 5) tips.push([1.4 + gas * .06, 'partGas', gas * T.ds]);
     if (wob > wobR * 1.7 + 1) tips.push([1.7, 'wobble', 1]);
     tips.sort((a, b) => b[0] - a[0]);
-    const tip = lost < .06 ? 'Très bien, rien à changer.' : tips.length ? TIP[tips[0][1]](tips[0][2]) : 'Un peu lent sur toute la portion : garde plus de vitesse à l\'entrée.';
-    return { c, lost, tip, tips, vmin: kmh(rec.v[pm]), vref: kmh(ref.v[rm]), time: dt(rec, c.start, c.end), pb, rb };
+    const todo = tips.length ? TIP[tips[0][1]](tips[0][2], q) : 'Un peu lent sur toute la portion : garde plus de vitesse à l\'entrée.', tip = lost < .06 ? 'Très bien, rien à changer.' : todo;
+    return { c, lost, tip, todo, q, tips, vmin: kmh(rec.v[pm]), vref: kmh(ref.v[rm]), time: dt(rec, c.start, c.end), pb, rb };
   });
 }
-// Le coach : plusieurs tours d'affilée. Pour chaque virage, le temps perdu en moyenne et ce qui revient le plus souvent.
-export function coach(T, L, corners, recs, ref) {
-  const per = recs.map(r => debrief(T, L, corners, r, ref)), n = recs.length, mean = a => a.reduce((s, x) => s + x, 0) / a.length;
-  const rows = corners.map((c, k) => {
-    const d = per.map(p => p[k]), lost = d.map(x => x.lost), avg = mean(lost), best = Math.min(...lost), sd = Math.sqrt(mean(lost.map(x => (x - avg) ** 2))), by = {};
+// Le coach : plusieurs tours d'affilée, section par section. Ce qui compte est le temps de la section face au plus rapide connu ;
+// les conseils viennent ensuite des virages qu'elle contient, en commençant par celui qui coûte le plus.
+export function coach(T, L, corners, secs, recs, tgt) {
+  const { N } = T, per = recs.map(r => debrief(T, L, corners, r, tgt, secs)), n = recs.length, many = n > 1, mean = a => a.reduce((s, x) => s + x, 0) / a.length;
+  const cr = corners.map((c, k) => {
+    const d = per.map(p => p[k]), by = {};
     for (const x of d) for (const [score, key, val] of x.tips) { const b = by[key] ||= { key, n: 0, score: 0, val: 0 }; b.n++; b.score += score; b.val += val; }
     // un défaut compte d'autant plus qu'il revient souvent
-    const tips = Object.values(by).map(b => ({ key: b.key, n: b.n, score: b.score / n, text: TIP[b.key](b.val / b.n) })).sort((a, b) => b.score - a.score).filter((t, i) => i < 2 && (n < 3 || t.n * 3 >= n));
-    const many = n > 1, txt = avg < .06 ? ['Très bien, rien à changer.'] : tips.length ? tips.map(t => t.text + (many ? ` (${t.n} tour${t.n > 1 ? 's' : ''} sur ${n})` : '')) : ['Un peu lent sur toute la portion : garde plus de vitesse à l\'entrée.'];
-    if (many && n >= 3 && sd > .22 && avg >= .06) txt.push(`Irrégulier : ${m1(sd)} s d'écart d'un tour à l'autre. Cherche d'abord à refaire le même geste.`);
-    return { c, k, lost: avg, best, sd, txt, vmin: Math.round(mean(d.map(x => x.vmin))), vref: d[0].vref, brakes: d.map(x => x.pb), rb: d[0].rb, time: Math.min(...d.map(x => x.time)) };
+    const tips = Object.values(by).map(b => ({ key: b.key, n: b.n, score: b.score / n, text: TIP[b.key](b.val / b.n, d[0].q) })).sort((a, b) => b.score - a.score).filter(t => n < 3 || t.n * 3 >= n);
+    return { c, k, lost: mean(d.map(x => x.lost)), tips, vmin: Math.round(mean(d.map(x => x.vmin))), vref: d[0].vref, brakes: d.map(x => x.pb), rb: d[0].rb };
+  });
+  const rows = secs.map((s, k) => {
+    const ts = recs.map(r => secTime(r, s, N)), lost = ts.map(t => t - tgt.sec[k]), avg = mean(lost), best = Math.min(...lost), sd = Math.sqrt(mean(lost.map(x => (x - avg) ** 2)));
+    const cs = s.cs.map(c => cr[corners.indexOf(c)]).sort((a, b) => b.lost - a.lost), multi = cs.length > 1, txt = [];
+    if (avg < .06) txt.push(tgt.who[k]?.me ? 'C\'est toi le plus rapide ici. Refais pareil.' : 'Très bien, rien à changer.');
+    else {
+      for (const x of cs) { if (multi && x.lost < .04 && txt.length) continue; for (const t of x.tips.slice(0, multi ? 1 : 2)) txt.push((multi ? x.c.name + ' : ' : '') + t.text + (many ? ` (${t.n} tour${t.n > 1 ? 's' : ''} sur ${n})` : '')); }
+      if (!txt.length) txt.push('Un peu lent sur toute la portion : garde plus de vitesse à l\'entrée.'); txt.length = Math.min(txt.length, 3);
+      if (many && n >= 3 && sd > .22) txt.push(`Irrégulier : ${m1(sd)} s d'écart d'un tour à l'autre. Cherche d'abord à refaire le même geste.`);
+    }
+    return { s, k, lost: avg, best, sd, txt, time: Math.min(...ts), avgT: mean(ts), cs };
   });
   const times = recs.map(r => r.time);
-  return { n, rows, mean: mean(times), best: Math.min(...times), ideal: rows.reduce((s, r) => s + r.time, 0), lost: rows.reduce((s, r) => s + Math.max(0, r.lost), 0) };
+  return { n, rows, cr, mean: mean(times), best: Math.min(...times), ideal: rows.reduce((s, r) => s + r.time, 0), lost: rows.reduce((s, r) => s + Math.max(0, r.lost), 0) };
 }
