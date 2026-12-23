@@ -341,7 +341,7 @@ function logout(msg) { store.set('session', null); store.set('key', ''); tok = n
 // un personnage : sa session si elle est ouverte, sinon son mot de passe (ou la création de son compte) ; l'invité entre directement
 function choose(c) { if (c.guest || acct?.id === c.id) return enterAs(c); lg = { c, mode: accOf(c.id) || mailOf(c.id) || taken.includes(c.id) ? 'login' : 'create' }; openLogin(); }
 const LG = {   // titre, texte, adresse demandée ?, invite du mot de passe (vide : pas de mot de passe), bouton
-  create: c => [`${c.name}, crée ton compte`, 'Ton adresse e-mail sert à retrouver ton mot de passe si tu l\'oublies. Elle ne pourra plus être changée.', 1, 'Choisis un mot de passe', 'Créer'],
+  create: c => [`${c.name}, crée ton compte`, online && !mailOn ? 'Ton adresse e-mail identifie ton compte et ne pourra plus être changée. Note bien ton mot de passe : sa récupération par e-mail n\'est pas encore en service.' : 'Ton adresse e-mail sert à retrouver ton mot de passe si tu l\'oublies. Elle ne pourra plus être changée.', 1, 'Choisis un mot de passe', 'Créer'],
   login: c => [c.name, mailOf(c.id) ? 'Tape ton mot de passe.' : 'Tape l\'adresse e-mail et le mot de passe de ton compte.', !mailOf(c.id), 'Mot de passe', 'Entrer'],
   lost: () => ['Mot de passe oublié', online ? 'Tape l\'adresse e-mail de ton compte : tu y recevras un lien pour choisir un nouveau mot de passe.' : 'Tape l\'adresse e-mail de ton compte, puis choisis un nouveau mot de passe.', 1, online ? '' : 'Nouveau mot de passe', online ? 'Envoyer' : 'Changer'],
   new: c => ['Nouveau mot de passe', `${c.name}, choisis ton nouveau mot de passe.`, 0, 'Nouveau mot de passe', 'Valider'],
@@ -381,7 +381,7 @@ async function signin(c, email, k) {
   opened(c, k, a.email, a.pend ? { pend: a.pend } : {}); return '';
 }
 async function lost(c, email, k) {
-  if (online) { const s = await auth('/recover?redirect_to=' + encodeURIComponent(location.origin + location.pathname), { email }); if (!s) return 'Pas de réseau : réessaie plus tard.'; if (s.status === 429) return 'Un e-mail est déjà parti : attends une minute avant d\'en redemander un.';
+  if (online) { if (!mailOn) return NOMAIL; const s = await auth('/recover?redirect_to=' + encodeURIComponent(location.origin + location.pathname), { email }); if (!s) return 'Pas de réseau : réessaie plus tard.'; if (s.status === 429) return 'Un e-mail est déjà parti : attends une minute avant d\'en redemander un.'; if (!s.ok) return 'L\'e-mail n\'a pas pu partir. Réessaie plus tard.';
     return (mailOf(c.id) ? `Un e-mail vient de partir à ${mask(email)}.` : 'Si cette adresse est bien celle du compte, un e-mail vient de partir.') + ' Ouvre son lien pour choisir un nouveau mot de passe.'; }
   const a = accOf(c.id); if (!a || a.email !== email) return 'Ce n\'est pas l\'adresse de ce compte.';
   opened(c, k, a.email, a.pend ? { pend: a.pend } : {}); return '';
@@ -406,9 +406,11 @@ $('login').addEventListener('submit', async e => {
   catch { if (lg === job) say('Ça n\'a pas marché. Réessaie.'); } finally { job.busy = false; }
 });
 // « Mot de passe oublié ? » : si l'appareil connaît l'adresse du compte, l'e-mail part tout de suite ; sinon on la demande
-async function forgot() { if (!lg || lg.busy) return; const { c } = lg, m = mailOf(c.id); if (online && m) { lg.busy = true; $('lgMsg').textContent = '…'; const out = await lost(c, m, ''); lg.busy = false; if (lg?.c === c) $('lgMsg').textContent = out; } else { lg.mode = 'lost'; openLogin(); } }
+async function forgot() { if (!lg || lg.busy) return; if (online && !mailOn) { $('lgMsg').textContent = NOMAIL; return; } const { c } = lg, m = mailOf(c.id); if (online && m) { lg.busy = true; $('lgMsg').textContent = '…'; const out = await lost(c, m, ''); lg.busy = false; if (lg?.c === c) $('lgMsg').textContent = out; } else { lg.mode = 'lost'; openLogin(); } }
 // ---------- Base en ligne : comptes (Supabase Auth) et records de tous les téléphones ----------
 const online = !!(ONLINE.url && ONLINE.key); let remote = store.get('remote', {}), tok = null;
+// Tant qu'aucun service d'envoi d'e-mails n'est branché à la base (ONLINE.mail), le jeu ne promet pas d'e-mail qui n'arriverait pas.
+const mailOn = online && !!ONLINE.mail, NOMAIL = 'Le mot de passe oublié par e-mail n\'est pas encore en service. Demande à la personne qui gère le jeu de libérer ton personnage, puis recrée ton compte.';
 // la clé publique va dans apikey ; Authorization ne porte que le jeton d'un compte connecté
 const hdr = t => { const h = { apikey: ONLINE.key, 'Content-Type': 'application/json' }; if (t) h.Authorization = 'Bearer ' + t; return h; };
 async function rpc(fn, args, t) { if (!online) return null; try { const r = await fetch(`${ONLINE.url}/rest/v1/rpc/${fn}`, { method: 'POST', headers: hdr(t), body: JSON.stringify(args) }); return r.ok ? await r.json() : null; } catch { return null; } }
