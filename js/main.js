@@ -342,7 +342,8 @@ function logout(msg) { store.set('session', null); store.set('key', ''); tok = n
 function choose(c) { if (c.guest || acct?.id === c.id) return enterAs(c); lg = { c, mode: accOf(c.id) || mailOf(c.id) || taken.includes(c.id) ? 'login' : 'create' }; openLogin(); }
 const LG = {   // titre, texte, adresse demandée ?, invite du mot de passe (vide : pas de mot de passe), bouton
   create: c => [`${c.name}, crée ton compte`, online && !mailOn ? 'Ton adresse e-mail identifie ton compte et ne pourra plus être changée. Note bien ton mot de passe : sa récupération par e-mail n\'est pas encore en service.' : 'Ton adresse e-mail sert à retrouver ton mot de passe si tu l\'oublies. Elle ne pourra plus être changée.', 1, 'Choisis un mot de passe', 'Créer'],
-  login: c => [c.name, mailOf(c.id) ? 'Tape ton mot de passe.' : 'Tape l\'adresse e-mail et le mot de passe de ton compte.', !mailOf(c.id), 'Mot de passe', 'Entrer'],
+  // un personnage qui a déjà son compte ne demande que le mot de passe, même sur un appareil qui ne connaît pas son adresse (lg.full : secours)
+  login: c => { const solo = mailOf(c.id) || (online && taken.includes(c.id) && !lg?.full); return [c.name, solo ? 'Tape ton mot de passe.' : 'Tape l\'adresse e-mail et le mot de passe de ton compte.', !solo, 'Mot de passe', 'Entrer']; },
   lost: () => ['Mot de passe oublié', online ? 'Tape l\'adresse e-mail de ton compte : tu y recevras un lien pour choisir un nouveau mot de passe.' : 'Tape l\'adresse e-mail de ton compte, puis choisis un nouveau mot de passe.', 1, online ? '' : 'Nouveau mot de passe', online ? 'Envoyer' : 'Changer'],
   new: c => ['Nouveau mot de passe', `${c.name}, choisis ton nouveau mot de passe.`, 0, 'Nouveau mot de passe', 'Valider'],
 };
@@ -370,6 +371,14 @@ async function create(c, email, k) {
 }
 async function signin(c, email, k) {
   const a = accOf(c.id), bad = 'Mot de passe incorrect.';
+  if (online && !email) {   // cet appareil ne connaît pas l'adresse du compte : la base la retrouve d'après le personnage et ouvre la session
+    const r = await rpc('corde_login', { p_pilot: c.id, p_k: k }), mail = String(r?.user?.email || '').toLowerCase();
+    if (r?.access_token && mail) { const t = setTok(r, c.id), got = await rpc('corde_claim', { p_pilot: c.id }, t); if (got === c.id) { opened(c, k, mail, {}); return ''; } tok = null; return 'Connexion impossible. Réessaie.'; }
+    if (r?.error === 'bad') return bad;
+    if (r?.error === 'wait') return 'Trop d\'essais : réessaie dans une minute.';
+    if (r?.error === 'none') { taken = taken.filter(x => x !== c.id); store.set('taken', taken); lg.mode = 'create'; openLogin('Ce personnage n\'a pas encore de compte : crée-le.'); return ''; }
+    lg.full = true; openLogin('Tape aussi l\'adresse e-mail de ton compte.'); return '';   // secours : la base n'a pas pu ouvrir la session elle-même
+  }
   if (online) { const s = await auth('/token?grant_type=password', { email, password: k });
     if (s?.access_token) { const t = setTok(s, c.id), got = await rpc('corde_claim', { p_pilot: c.id }, t); if (got === c.id || (got === null && a?.k === k)) { opened(c, k, email, {}); return ''; }
       tok = null; const o = players.find(p => p.id === got); return o ? `Ce compte est celui de ${o.name}.` : got === 'taken' ? `${c.name} appartient à un autre compte.` : 'Connexion impossible. Réessaie.'; }
