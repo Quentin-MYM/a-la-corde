@@ -12,6 +12,9 @@ const store = { get(k, d) { try { const v = JSON.parse(localStorage.getItem('cor
 const cfg = Object.assign({ track: 0, rev: 0, mode: 'learn', view: 'helmet', ghost: 'ideal', sens: 1, sound: 1, tilt: 0, auto: 0 }, store.get('cfg', {})); if (!cfg.v2) { cfg.v2 = 1; cfg.view = 'helmet'; } if (!TRACKS[cfg.track]) cfg.track = 0; // la vue de base est la vue casque (appliquée une fois aux appareils déjà réglés)
 cfg.rev = 0; // un seul sens : le sens normal de la piste, départ vers la gauche
 const save = () => store.set('cfg', cfg);
+// Retour d'un e-mail de réinitialisation : le lien ramène ici avec un jeton dans l'adresse. On le lit, puis on le retire aussitôt de l'adresse.
+let recov = null, recovErr = ''; { const h = new URLSearchParams(location.hash.slice(1)); if (h.get('access_token') && h.get('type') === 'recovery') recov = { a: h.get('access_token'), e: Date.now() + (+h.get('expires_in') || 3600) * 1000 }; else if (h.get('error_code') || h.get('error')) recovErr = 'Ce lien n\'est plus valable. Redemande un e-mail depuis « Mot de passe oublié ».';
+  if (h.get('access_token') || recovErr) history.replaceState(null, '', location.pathname + location.search); }
 const fmt = t => { if (!t && t !== 0) return '–'; const m = Math.floor(t / 60), s = t - m * 60; return (m ? m + ':' + (s < 10 ? '0' : '') : '') + s.toFixed(2).replace('.', ','); };
 const sgn = d => (d < 0 ? '−' : '+') + Math.abs(d).toFixed(2).replace('.', ',');
 
@@ -253,7 +256,7 @@ async function unlock(pw) {
   const r = await fetch('players.json'); if (!r.ok) throw new Error('réseau'); const f = await r.json(), S = crypto.subtle, k = await S.deriveKey({ name: 'PBKDF2', hash: 'SHA-256', salt: bytes(f.s), iterations: f.n }, await S.importKey('raw', new TextEncoder().encode(pw), 'PBKDF2', false, ['deriveKey']), { name: 'AES-GCM', length: 256 }, false, ['decrypt']);
   let d; try { d = await S.decrypt({ name: 'AES-GCM', iv: bytes(f.i) }, k, bytes(f.d)); } catch { return false; }
   gateKey = k;
-  const o = JSON.parse(new TextDecoder().decode(d)); players = o.players || o; pubs = (o.pubs || []).map(b => 'data:image/jpeg;base64,' + b); world.setAds(pubs); for (const p of players) p.src = 'data:image/jpeg;base64,' + p.img; return true;
+  const o = JSON.parse(new TextDecoder().decode(d)); players = o.players || o; pubs = (o.pubs || []).map(b => 'data:image/jpeg;base64,' + b); world.setAds(pubs); if (o.club) { $('pClub').src = 'data:image/jpeg;base64,' + o.club; $('pClub').hidden = false; } for (const p of players) p.src = 'data:image/jpeg;base64,' + p.img; return true;
 }
 async function enter(pw, auto) {
   const m = $('gMsg'), b = $('gGo'); pw = pw.trim().toLowerCase(); if (!pw) return; b.disabled = true; m.textContent = 'Vérification…';
@@ -279,75 +282,181 @@ async function intro() {
   try { await v.play(); } catch { if (introEnd) $('introPlay').hidden = false; }
 }
 $('intro').addEventListener('click', e => { e.stopPropagation(); if (e.target.closest('#introPlay')) { $('introPlay').hidden = true; introEl.play().catch(() => introEnd?.()); } else introEnd?.(); });
+// Le neuvième choix : un invité, sans compte ni mot de passe. Ses tours sont gardés sur l'appareil comme ceux des autres.
+const GUEST = { id: 'invite', name: 'Invité', nick: 'Sans compte', num: 0, color: '#5b6068', helmet: '#f2f1ec', pitch: 1, guest: true };
+{ const c = document.createElement('canvas'); c.width = c.height = 256; const g = c.getContext('2d'); g.fillStyle = '#5b6068'; g.fillRect(0, 0, 256, 256);   // son portrait : un casque blanc, visière baissée
+  g.fillStyle = '#eceae4'; g.beginPath(); g.ellipse(128, 134, 86, 94, 0, 0, 7); g.fill(); g.fillStyle = '#d6281f'; g.fillRect(119, 40, 18, 46);
+  g.fillStyle = '#17181b'; g.beginPath(); g.ellipse(128, 126, 72, 32, 0, 0, 7); g.fill(); g.fillStyle = 'rgba(255,255,255,.22)'; g.beginPath(); g.ellipse(102, 114, 30, 7, -.12, 0, 7); g.fill(); GUEST.src = c.toDataURL('image/jpeg', .85); }
+const everyone = () => [...players, GUEST];
 function drawPlayers() {
-  $('pList').replaceChildren(...players.map((p, i) => { const b = document.createElement('button'), im = new Image(), n = document.createElement('i'), h = document.createElement('b'), k = document.createElement('span'), t = document.createElement('span'), w = document.createElement('div'); b.dataset.p = i; b.style.setProperty('--c', p.color); im.src = p.src; im.alt = ''; n.textContent = p.num; w.append(im, n); h.textContent = p.name; k.textContent = p.nick; t.className = 'rec'; b.append(w, h, k); b.setAttribute('aria-pressed', String(cfg.player === p.id)); return b; }));
+  const open = acct && !acct.guest ? acct.id : ''; $('acctB').hidden = !open; $('pMsg').textContent = pMsg;
+  $('pList').replaceChildren(...everyone().map((p, i) => { const b = document.createElement('button'), im = new Image(), n = document.createElement('i'), h = document.createElement('b'), k = document.createElement('span'), t = document.createElement('span'), w = document.createElement('div'); b.dataset.p = i; b.style.setProperty('--c', p.color); im.src = p.src; im.alt = ''; n.textContent = p.guest ? '?' : p.num; w.append(im, n); h.textContent = p.name; k.textContent = p.nick; t.className = 'rec';
+    t.textContent = p.guest ? 'Entrée libre' : open === p.id ? 'C\'est toi' : accOf(p.id) || mailOf(p.id) || taken.includes(p.id) ? 'Mot de passe' : 'À créer'; b.append(w, h, k, t); b.setAttribute('aria-pressed', String(acct?.id === p.id)); return b; }));
 }
-// ---------- Comptes : un prénom et un petit mot de passe, puis n'importe quel personnage ----------
+// ---------- Comptes : un par personnage (adresse e-mail et mot de passe), plus un invité sans mot de passe ----------
+// Le mot de passe ne quitte jamais le téléphone : on n'en garde et on n'en envoie qu'une empreinte (k).
+// Sans base en ligne (config.js vide), les comptes vivent sur l'appareil. Avec elle, ils sont reliés à Supabase Auth :
+// un personnage ne peut être pris que par un seul compte, et un mot de passe oublié se refait par un lien reçu par e-mail.
+// L'adresse e-mail n'est demandée qu'à la création : rien ne permet ensuite de la changer.
 const b64 = u => btoa(String.fromCharCode(...new Uint8Array(u)));
 async function pwHash(pw, salt) { const S = crypto.subtle; return b64(await S.deriveBits({ name: 'PBKDF2', hash: 'SHA-256', salt: bytes(salt), iterations: 100000 }, await S.importKey('raw', new TextEncoder().encode(pw), 'PBKDF2', false, ['deriveBits']), 256)); }
 const cap = s => s.replace(/(^|[\s-])(\p{L})/gu, (m, a, b) => a + b.toUpperCase());
-// après le mot de passe du jeu : compte déjà ouvert sur cet appareil, sinon écran de connexion
-function resume() {
-  let q = store.get('session', null); if (typeof q === 'string') q = { id: q, name: cap(q) };
-  if (q && q.id && store.get('key', '')) { acct = q; afterLogin(); } else { state = 'login'; $('lgMsg').textContent = ''; ui(); if (!touchDev) $('lgUser').focus(); }
+// acct.<personnage> = { k, email, pend } ; pend = 1 : pas encore créé dans la base, 2 : créé, en attente de confirmation de l'adresse ; clash : le personnage y appartient à un autre compte
+const accOf = id => { const a = store.get('acct.' + id, null); return a && a.k && a.email ? a : null; }, mailOf = id => store.get('acct.' + id, null)?.email || '';
+const mask = e => e.replace(/^(.)[^@]*/, '$1•••');
+let taken = store.get('taken', []), lg = null, pMsg = '', stale = false;
+// Passage à « un compte par personnage » : les temps d'un ancien compte au prénom libre vont au personnage qu'il utilisait.
+function migrate() {
+  if (store.get('v3', 0)) return; store.set('v3', 1); const ids = new Set(players.map(p => p.id)), P = 'corde.';
+  // Roazhon a été recalée sur les records réels (376 m) : les temps faits sur l'ancien tracé ne comptent plus
+  for (const key of Object.keys(localStorage)) if (/^corde\.(best|laps|sec)\.[^.]+\.1\.|^corde\.remoteSec\.1\./.test(key)) localStorage.removeItem(key);
+  const K = Object.keys(localStorage);
+  for (const a of store.get('accts', [])) { const to = store.get('char.' + a.id, ''); localStorage.removeItem(P + 'char.' + a.id); if (ids.has(a.id)) continue; localStorage.removeItem(P + 'acct.' + a.id);
+    for (const key of K) for (const kind of ['best', 'laps', 'sec', 'irl']) { const pre = `${P}${kind}.${a.id}.`; if (!key.startsWith(pre)) continue; const nk = `${P}${kind}.${to}.` + key.slice(pre.length), v = localStorage.getItem(key), cur = localStorage.getItem(nk); let take = ids.has(to) && cur == null;
+      if (!take && ids.has(to) && kind === 'best') { try { take = JSON.parse(v).time < JSON.parse(cur).time; } catch { } } localStorage.removeItem(key); if (take) try { localStorage.setItem(nk, v); } catch { } } }   // on déplace : l'ancienne clé est retirée d'abord, pour ne pas saturer le stockage
+  for (const k of ['accts', 'remoteAv', 'remote']) localStorage.removeItem(P + k); remote = {};
+  store.set('session', null); store.set('key', '');
 }
-function afterLogin() { const c = players.find(p => p.id === store.get('char.' + acct.id, '')); if (c) pick(c); else { state = 'players'; drawPlayers(); ui(); } }
-function logout() { store.set('session', null); store.set('key', ''); acct = null; me = null; best = null; hist = []; loadSecs(); $('lgPw').value = ''; state = 'login'; ui(); }
+// après le mot de passe du jeu : session déjà ouverte sur cet appareil, sinon « Qui es-tu ? »
+function resume() {
+  migrate(); if (recov) return recovery(); if (recovErr) { const m = recovErr; recovErr = ''; return who(m); }
+  const q = store.get('session', null), c = q && everyone().find(p => p.id === q.id), a = c && !c.guest && accOf(c.id);
+  if (c && (c.guest || (a && a.k === store.get('key', '')))) enterAs(c); else who();
+}
+function who(msg = '') { pMsg = msg; state = 'players'; drawPlayers(); ui(); rpc('corde_taken', {}).then(r => { if (Array.isArray(r)) { taken = r.map(String); store.set('taken', taken); if (state === 'players') drawPlayers(); } }); }
+function enterAs(c) { acct = { id: c.id, name: c.name, guest: !!c.guest }; store.set('session', acct); if (c.guest) { store.set('key', ''); store.set('guest', 1); tok = null; } pick(c); }
+function logout(msg) { store.set('session', null); store.set('key', ''); tok = null; acct = null; me = null; best = null; hist = []; loadSecs(); who(typeof msg === 'string' ? msg : ''); }
+// un personnage : sa session si elle est ouverte, sinon son mot de passe (ou la création de son compte) ; l'invité entre directement
+function choose(c) { if (c.guest || acct?.id === c.id) return enterAs(c); lg = { c, mode: accOf(c.id) || mailOf(c.id) || taken.includes(c.id) ? 'login' : 'create' }; openLogin(); }
+const LG = {   // titre, texte, adresse demandée ?, invite du mot de passe (vide : pas de mot de passe), bouton
+  create: c => [`${c.name}, crée ton compte`, 'Ton adresse e-mail sert à retrouver ton mot de passe si tu l\'oublies. Elle ne pourra plus être changée.', 1, 'Choisis un mot de passe', 'Créer'],
+  login: c => [c.name, mailOf(c.id) ? 'Tape ton mot de passe.' : 'Tape l\'adresse e-mail et le mot de passe de ton compte.', !mailOf(c.id), 'Mot de passe', 'Entrer'],
+  lost: () => ['Mot de passe oublié', online ? 'Tape l\'adresse e-mail de ton compte : tu y recevras un lien pour choisir un nouveau mot de passe.' : 'Tape l\'adresse e-mail de ton compte, puis choisis un nouveau mot de passe.', 1, online ? '' : 'Nouveau mot de passe', online ? 'Envoyer' : 'Changer'],
+  new: c => ['Nouveau mot de passe', `${c.name}, choisis ton nouveau mot de passe.`, 0, 'Nouveau mot de passe', 'Valider'],
+};
+function openLogin(msg = '') {
+  const { c, mode } = lg, [title, sub, mail, ph, go] = LG[mode](c), M = $('lgMail'), W = $('lgPw'); $('lgImg').src = c.src; $('lgImg').style.borderColor = c.color; $('lgTitle').textContent = title; $('lgSub').textContent = sub;
+  M.hidden = !mail; M.value = ''; W.hidden = !ph; W.placeholder = ph; W.value = ''; W.autocomplete = mode === 'login' ? 'current-password' : 'new-password'; $('lgGo').textContent = go; $('lgLost').hidden = mode !== 'login'; $('lgMsg').textContent = msg;
+  state = 'login'; ui(); if (!touchDev) (mail ? M : W).focus();
+}
+function opened(c, k, email, more) { store.set('acct.' + c.id, { k, email, ...more }); store.set('key', k); lg = null; $('lgPw').value = ''; $('lgPw').blur(); $('lgMail').blur(); scrollTo(0, 0); enterAs(c); }
+const OTHER = c => `Reviens en arrière et connecte-toi, ou utilise « Mot de passe oublié ».`;
+async function create(c, email, k) {
+  let more = { pend: 1 };
+  if (online) {
+    let s = await auth('/signup', { email, password: k });
+    if (s && !s.ok) {
+      if (s.status === 429) return 'Trop d\'essais : réessaie dans une minute.';
+      if (/exist|registered/i.test(s.code + ' ' + (s.msg || ''))) { s = await auth('/token?grant_type=password', { email, password: k }); if (!s?.access_token) return 'Cette adresse a déjà un compte. ' + OTHER(c); }   // adresse déjà inscrite
+      else if (/email|validation/i.test(s.code)) return 'Cette adresse e-mail est refusée.';
+    }
+    if (s?.access_token) { const t = setTok(s, c.id), got = await rpc('corde_claim', { p_pilot: c.id }, t);
+      if (got === c.id) more = {}; else { tok = null; const o = players.find(p => p.id === got); if (got === 'taken') { if (!taken.includes(c.id)) taken.push(c.id); return `${c.name} a déjà un compte. ` + OTHER(c); } if (o) return `Cette adresse est déjà celle du compte de ${o.name}.`; } }
+    else if (s?.ok) more = { pend: 2 };   // la base demande de confirmer l'adresse : on joue tout de suite, le compte sera relié ensuite
+  }
+  opened(c, k, email, more); return '';
+}
+async function signin(c, email, k) {
+  const a = accOf(c.id), bad = 'Mot de passe incorrect.';
+  if (online) { const s = await auth('/token?grant_type=password', { email, password: k });
+    if (s?.access_token) { const t = setTok(s, c.id), got = await rpc('corde_claim', { p_pilot: c.id }, t); if (got === c.id || (got === null && a?.k === k)) { opened(c, k, email, {}); return ''; }
+      tok = null; const o = players.find(p => p.id === got); return o ? `Ce compte est celui de ${o.name}.` : got === 'taken' ? `${c.name} appartient à un autre compte.` : 'Connexion impossible. Réessaie.'; }
+    if (s && s.status === 429) return 'Trop d\'essais : réessaie dans une minute.';
+    if (s && !(a && a.pend && a.k === k)) return a ? bad : 'Adresse ou mot de passe incorrect.';   // refus de la base (un compte pas encore relié se vérifie sur l'appareil)
+    if (!s && !a) return 'Pas de réseau : connexion impossible pour l\'instant.';
+  }
+  if (!a || a.k !== k) return bad;
+  opened(c, k, a.email, a.pend ? { pend: a.pend } : {}); return '';
+}
+async function lost(c, email, k) {
+  if (online) { const s = await auth('/recover?redirect_to=' + encodeURIComponent(location.origin + location.pathname), { email }); if (!s) return 'Pas de réseau : réessaie plus tard.'; if (s.status === 429) return 'Un e-mail est déjà parti : attends une minute avant d\'en redemander un.';
+    return (mailOf(c.id) ? `Un e-mail vient de partir à ${mask(email)}.` : 'Si cette adresse est bien celle du compte, un e-mail vient de partir.') + ' Ouvre son lien pour choisir un nouveau mot de passe.'; }
+  const a = accOf(c.id); if (!a || a.email !== email) return 'Ce n\'est pas l\'adresse de ce compte.';
+  opened(c, k, a.email, a.pend ? { pend: a.pend } : {}); return '';
+}
+// retour du lien reçu par e-mail : le jeton du lien permet de choisir un nouveau mot de passe
+async function recovery() {
+  const u = await auth('/user', null, recov.a, 'GET'), id = u?.ok ? await rpc('corde_me', {}, recov.a) : null, c = players.find(p => p.id === id);
+  if (!c) { recov = null; return who(u ? 'Ce lien n\'est plus valable. Redemande un e-mail depuis « Mot de passe oublié ».' : 'Pas de réseau : rouvre le lien reçu par e-mail.'); }
+  recov.email = String(u.email || '').toLowerCase(); lg = { c, mode: 'new' }; openLogin();
+}
+async function renew(c, _, k) {
+  const s = await auth('/user', { password: k }, recov.a, 'PUT'); if (!s) return 'Pas de réseau : réessaie.';
+  if (!s.ok && s.code !== 'same_password') return s.status === 401 || s.status === 403 ? 'Ce lien a expiré. Redemande un e-mail depuis « Mot de passe oublié ».' : 'Changement impossible. Réessaie.';
+  setTok({ access_token: recov.a, expires_in: (recov.e - Date.now()) / 1000 }, c.id); const email = recov.email; recov = null; opened(c, k, email, {}); return '';
+}
 $('login').addEventListener('submit', async e => {
-  e.preventDefault(); const name = $('lgUser').value.trim().replace(/\s+/g, ' '), id = name.toLowerCase(), pw = $('lgPw').value, m = $('lgMsg'), a = store.get('acct.' + id, null);
-  if (!/^[\p{L}\p{N}][\p{L}\p{N} '-]{1,19}$/u.test(name)) { m.textContent = 'Écris ton prénom (2 à 20 lettres).'; return; }
-  if (pw.length < 4) { m.textContent = 'Le mot de passe doit faire au moins 4 caractères.'; return; }
-  const bad = () => { m.textContent = 'Ce prénom existe déjà avec un autre mot de passe.'; $('lgPw').select(); };
-  m.textContent = '…'; const k = await pwHash(pw, b64(new TextEncoder().encode('corde:' + id))), r = await rpc('corde_login', { p_player: id, p_secret: k });
-  if (r === 'bad') return bad();
-  if (r === null && a && !(a.k ? a.k === k : await pwHash(pw, a.s) === a.h)) return bad(); // hors ligne : compte de l'appareil
-  acct = { id, name: cap(name) }; store.set('acct.' + id, { k, name: acct.name }); store.set('key', k); store.set('session', acct);
-  const L2 = store.get('accts', []).filter(x => x.id !== id); L2.push(acct); store.set('accts', L2);
-  m.textContent = ''; $('lgPw').value = ''; $('lgPw').blur(); $('lgUser').blur(); scrollTo(0, 0); afterLogin();
+  e.preventDefault(); if (!lg || lg.busy) return; const { c, mode } = lg, pw = $('lgPw').value, needMail = !$('lgMail').hidden, needPw = !$('lgPw').hidden, typed = $('lgMail').value.trim().toLowerCase(), say = t => { $('lgMsg').textContent = t; };
+  if (needMail && !/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(typed)) return say('Écris une adresse e-mail valide.');
+  if (needPw && pw.length < (mode === 'login' ? 1 : 6)) return say(mode === 'login' ? 'Tape ton mot de passe.' : 'Le mot de passe doit faire au moins 6 caractères.');
+  const job = lg; job.busy = true; say('…');
+  try { const k = needPw ? await pwHash(pw, b64(new TextEncoder().encode('corde:' + c.id))) : '', out = await ({ create, login: signin, lost, new: renew })[mode](c, needMail ? typed : mailOf(c.id), k); if (out && lg === job) { say(out); if (needPw && mode === 'login') $('lgPw').select(); } }
+  catch { if (lg === job) say('Ça n\'a pas marché. Réessaie.'); } finally { job.busy = false; }
 });
-// ---------- Classement partagé : les records de tous les téléphones ----------
-const online = !!(ONLINE.url && ONLINE.key); let remote = store.get('remote', {}), remoteAv = store.get('remoteAv', {});
-async function rpc(fn, args) { if (!online) return null; try { const r = await fetch(`${ONLINE.url}/rest/v1/rpc/${fn}`, { method: 'POST', headers: { apikey: ONLINE.key, Authorization: 'Bearer ' + ONLINE.key, 'Content-Type': 'application/json' }, body: JSON.stringify(args) }); return r.ok ? await r.json() : null; } catch { return null; } }
+// « Mot de passe oublié ? » : si l'appareil connaît l'adresse du compte, l'e-mail part tout de suite ; sinon on la demande
+async function forgot() { if (!lg || lg.busy) return; const { c } = lg, m = mailOf(c.id); if (online && m) { lg.busy = true; $('lgMsg').textContent = '…'; const out = await lost(c, m, ''); lg.busy = false; if (lg?.c === c) $('lgMsg').textContent = out; } else { lg.mode = 'lost'; openLogin(); } }
+// ---------- Base en ligne : comptes (Supabase Auth) et records de tous les téléphones ----------
+const online = !!(ONLINE.url && ONLINE.key); let remote = store.get('remote', {}), tok = null;
+// la clé publique va dans apikey ; Authorization ne porte que le jeton d'un compte connecté
+const hdr = t => { const h = { apikey: ONLINE.key, 'Content-Type': 'application/json' }; if (t) h.Authorization = 'Bearer ' + t; return h; };
+async function rpc(fn, args, t) { if (!online) return null; try { const r = await fetch(`${ONLINE.url}/rest/v1/rpc/${fn}`, { method: 'POST', headers: hdr(t), body: JSON.stringify(args) }); return r.ok ? await r.json() : null; } catch { return null; } }
+// renvoie la réponse de Supabase Auth avec ok, status et code d'erreur, ou null sans réseau
+async function auth(path, body, t, method = 'POST') { if (!online) return null; try { const r = await fetch(ONLINE.url + '/auth/v1' + path, { method, headers: hdr(t), body: body ? JSON.stringify(body) : undefined }); let j = {}; try { j = await r.json(); } catch { } return { ...j, ok: r.ok, status: r.status, code: String(j.error_code || j.error || (typeof j.code === 'string' ? j.code : '') || '') }; } catch { return null; } }
+const setTok = (r, id) => { tok = { a: r.access_token, e: Date.now() + (r.expires_in || 3600) * 1000, id }; return tok.a; };
+// Relie le compte de l'appareil à la base : connexion, création s'il n'y est pas encore, puis prise du personnage.
+// Renvoie le jeton de session, ou null (invité, hors ligne, compte en attente).
+let linking = null; const link = () => linking ||= link1().finally(() => { linking = null; });   // une seule connexion à la fois
+async function link1() {
+  if (!online || !acct || acct.guest) return null; const id = acct.id; if (tok && tok.id === id && tok.e > Date.now() + 60000) return tok.a;
+  const a = accOf(id); if (!a || a.clash) return null;
+  let s = await auth('/token?grant_type=password', { email: a.email, password: a.k });
+  if (s && !s.access_token && a.pend === 1) { const u = await auth('/signup', { email: a.email, password: a.k }); if (u?.access_token) s = u; else if (u?.ok) store.set('acct.' + id, { ...a, pend: 2 }); }
+  if (!s?.access_token) { if (s && !a.pend && s.code === 'invalid_credentials') stale = true; return null; }   // sans attente en cours, un refus veut dire que le mot de passe a été changé ailleurs
+  const t = setTok(s, id);
+  if (a.pend) { const got = await rpc('corde_claim', { p_pilot: id }, t); if (got === id) store.set('acct.' + id, { k: a.k, email: a.email }); else { tok = null; if (typeof got === 'string') store.set('acct.' + id, { ...a, clash: 1 }); return null; } }
+  return t;
+}
 const timeOf = (p, tr = cfg.track, rv = +cfg.rev) => { const b = tr === cfg.track && rv === +cfg.rev ? bestOf(p) : store.get(`best.${p.id}.${tr}.${rv}`, null), l = b ? b.time : 1e9, q = remote[`${p.id}.${tr}.${rv}`] || 1e9, t = Math.min(l, q); return t < 1e9 ? t : null; };
 async function sync() {
-  const rows = await rpc('corde_board', {}); if (!Array.isArray(rows)) return;
-  remote = {}; remoteAv = {}; for (const q of rows) { remote[`${q.player}.${q.track}.${q.rev}`] = +q.time_s; if (q.avatar) remoteAv[q.player] = q.avatar; } store.set('remote', remote); store.set('remoteAv', remoteAv);
-  const k = store.get('key', ''); // mes temps faits hors ligne ou avant le branchement
-  if (acct && me && k) for (let tr = 0; tr < TRACKS.length; tr++) for (const rv of [0, 1]) { const b = store.get(`best.${acct.id}.${tr}.${rv}`, null), id = `${acct.id}.${tr}.${rv}`; if (b && b.time && (!(remote[id] <= b.time + .0005) || remoteAv[acct.id] !== me.id)) { if (await rpc('corde_submit', { p_player: acct.id, p_secret: k, p_track: tr, p_rev: rv, p_time: +b.time.toFixed(3), p_avatar: me.id }) === 'ok') { remote[id] = Math.min(remote[id] || 1e9, +b.time.toFixed(3)); remoteAv[acct.id] = me.id; } } }
+  if (!online) return; const rows = await rpc('corde_board', {}); if (!Array.isArray(rows)) return;
+  remote = {}; for (const q of rows) remote[`${q.player}.${q.track}.${q.rev}`] = +q.time_s; store.set('remote', remote);
+  const mine0 = acct, t = await link(), same = () => acct === mine0; // mes temps faits hors ligne ou avant le branchement
+  if (t && same()) for (let tr = 0; tr < TRACKS.length; tr++) for (const rv of [0, 1]) { const b = store.get(`best.${acct.id}.${tr}.${rv}`, null), id = `${acct.id}.${tr}.${rv}`; if (b && b.time && !(remote[id] <= b.time + .0005)) { if (await rpc('corde_submit', { p_track: tr, p_rev: rv, p_time: +b.time.toFixed(3) }, t) === 'ok') remote[id] = Math.min(remote[id] || 1e9, +b.time.toFixed(3)); if (!same()) break; } }
   // sections : les temps de tous, et le passage du plus rapide de chaque section pour servir d'exemple
   const sr = await rpc('corde_sections', { p_track: cfg.track, p_rev: +cfg.rev });
   if (Array.isArray(sr)) { store.set(`remoteSec.${cfg.track}.${cfg.rev}`, sr); remoteSecRead(sr); const got = (acct && remoteSecT[acct.id]) || [];
-    if (acct && k && mine.some((e, i) => e && !(got[i] <= e.time + .0005))) await rpc('corde_section_submit', { p_player: acct.id, p_secret: k, p_track: cfg.track, p_rev: +cfg.rev, p_sig: secSig(), p_times: mine.map(e => e ? +e.time.toFixed(3) : null), p_data: mine.map(e => e ? (e.d ||= packSl(e)) : null) });
+    if (t && same() && mine.some((e, i) => e && !(got[i] <= e.time + .0005))) await rpc('corde_section_submit', { p_track: cfg.track, p_rev: +cfg.rev, p_sig: secSig(), p_times: mine.map(e => e ? +e.time.toFixed(3) : null), p_data: mine.map(e => e ? (e.d ||= packSl(e)) : null) }, t);
     retarget(); }
+  if (stale && same() && /^(menu|board|players)$/.test(state)) { stale = false; return logout('Ton mot de passe a changé : reconnecte-toi.'); }
   if (state === 'menu') menuTexts(); if (state === 'board') drawBoard(); if (state === 'players') drawPlayers(); if (state === 'debrief') drawDebrief();
 }
-// tous les comptes connus : ceux de cet appareil et ceux du classement partagé, avec leur personnage
-const people = () => { const m = new Map(); for (const k of Object.keys(remote)) { const id = k.split('.').slice(0, -2).join('.'); m.set(id, { id, name: cap(id) }); } for (const a of store.get('accts', [])) m.set(a.id, a); if (acct) m.set(acct.id, acct); return [...m.values()]; };
-const charOf = a => players.find(p => p.id === (a.id === acct?.id && me ? me.id : store.get('char.' + a.id, '') || remoteAv[a.id]));
+// ceux qu'on classe : les sept personnages, et l'invité s'il a roulé sur cet appareil
+const people = () => { const L = players.map(p => ({ id: p.id, name: p.name })); if (acct?.guest || store.get('guest', 0)) L.push({ id: GUEST.id, name: GUEST.name }); return L; };
+const charOf = a => everyone().find(p => p.id === a.id);
 const initial = a => 'data:image/svg+xml,' + encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><rect width="64" height="64" fill="#3a3d44"/><text x="32" y="43" font-family="sans-serif" font-weight="700" font-size="30" fill="#fff" text-anchor="middle">${a.name[0]}</text></svg>`);
 const trackBest = () => { let o = null; for (const p of people()) { const t = timeOf(p); if (t && (!o || t < o.time)) o = { p, time: t }; } return o; };
 function drawBoard() {
   const rows = people().map(p => { const t = timeOf(p); return { p, b: t && { time: t } }; }).sort((a, b) => (a.b ? a.b.time : 1e9) - (b.b ? b.b.time : 1e9)), top = rows[0] && rows[0].b;
-  $('bdSub').textContent = `${TRACKS[cfg.track].name}. Idéal ${fmt(ref.time)} s. ${online ? 'Classement partagé.' : 'Records de cet appareil.'}`;
+  $('bdSub').textContent = `${TRACKS[cfg.track].name}. Idéal ${fmt(ref.time)} s. ${online ? 'Classement partagé.' : 'Records de cet appareil.'}` + (acct?.guest ? ' En invité, tes temps restent sur cet appareil.' : !online || !acct ? '' : accOf(acct.id)?.clash ? ` ${acct.name} a déjà un compte sur un autre appareil : tes temps restent ici.` : accOf(acct.id)?.pend === 2 ? ' Confirme ton adresse depuis l\'e-mail reçu pour apparaître au classement.' : '');
   $('bdList').replaceChildren(...rows.map(({ p, b }, i) => { const li = document.createElement('li'), n = document.createElement('i'), im = new Image(), h = document.createElement('b'), t = document.createElement('span'), g = document.createElement('small'), c = charOf(p); n.textContent = b ? i + 1 : '–'; im.src = c ? c.src : initial(p); im.alt = ''; im.style.borderColor = c ? c.color : '#3a3d44'; h.textContent = p.name; t.textContent = b ? fmt(b.time) + ' s' : 'Pas de temps'; g.textContent = b ? (i ? sgn(b.time - top.time) : 'Record de la piste') : ''; if (p.id === acct?.id) li.className = 'me'; li.append(n, im, h, g, t); return li; }));
   // le meilleur de chaque section, tous comptes confondus
   $('bdSecT').textContent = 'Le plus rapide de chaque section' + (exs.length && exs.every(Boolean) ? ` (bout à bout : ${fmt(exs.reduce((s, e) => s + e.time, 0))} s)` : '');
   $('bdSec').replaceChildren(...secs.map((s, k) => { const li = document.createElement('li'), a = document.createElement('i'), h = document.createElement('b'), g = document.createElement('small'), t = document.createElement('span'), ex = exs[k], my = mine[k]; a.textContent = 'S' + (k + 1); h.textContent = ex ? ex.name : '–'; g.textContent = s.label + (my && ex && !ex.me ? ` · toi ${sgn(my.time - ex.time)} s` : ''); t.textContent = ex ? fmt(ex.time) + ' s' : 'Pas de temps'; if (ex?.me) li.className = 'me'; li.append(a, h, g, t); return li; }));
 }
 function pick(p) {
-  setTimeout(sync, 0); me = p; cfg.player = p.id; save(); store.set('char.' + acct.id, p.id); best = bestOf(acct); loadHist(); loadSecs(); kart.paint(p.color, p.helmet, p.num, p.src); for (const id of ['whoImg', 'hudImg']) { $(id).src = p.src; $(id).style.borderColor = p.color; } $('whoName').textContent = acct.name;
+  setTimeout(sync, 0); me = p; cfg.player = p.id; save(); best = bestOf(acct); loadHist(); loadSecs(); kart.paint(p.color, p.helmet, p.num, p.src); for (const id of ['whoImg', 'hudImg']) { $(id).src = p.src; $(id).style.borderColor = p.color; } $('whoName').textContent = acct.name;
   demo = false; state = 'menu'; spawn(); menuTexts(); ui();
 }
 let back = 'menu';
 document.addEventListener('click', e => {
   const li = e.target.closest('#dbList li'); if (li) { zoomC = zoomC === +li.dataset.c ? null : +li.dataset.c; drawDebrief(); return; }
   const b = e.target.closest('button'); if (!b) return; initAudio();
-  if (b.dataset.p) { pick(players[+b.dataset.p]); return; }
+  if (b.dataset.p) { choose(everyone()[+b.dataset.p]); return; }
   if (b.dataset.n) { span = +b.dataset.n; drawDebrief(); return; }
   if (b.dataset.r) { irlRef = b.dataset.r; if (irlV) irlV.ctx = irlCtx(); drawDebrief(); return; }
   if (b.dataset.irl) { const e = irlList().find(x => String(x.id) === b.dataset.irl); if (e) irlOpen(e); return; }
   if (b.dataset.k) { const k = b.dataset.k, v = b.dataset.v, num = typeof cfg[k] === 'number'; cfg[k] = num ? +v : v; save(); if (k === 'rev' || k === 'track') loadTrack(); ui(); if (k === 'tilt' && cfg.tilt) tiltAsk(); return; }
-  const f = { go: () => start(false), demo: () => start(true), pauseB: () => { state = 'pause'; ui(); }, resume: () => { state = 'run'; ui(); tiltGo(); }, setB: () => { state = 'prefs'; ui(); }, setClose: () => { state = 'menu'; ui(); }, again: () => { const d = demo; start(d); }, quit: () => { state = 'menu'; demo = false; spawn(); menuTexts(); ui(); }, toDb: () => { back = 'pause'; zoomC = null; state = 'debrief'; ui(); }, coachB: () => { back = 'menu'; zoomC = null; state = 'debrief'; ui(); }, dbZoom: () => { zoomC = null; drawDebrief(); }, fsB: fullscreen, fsB2: fullscreen, fsClose: () => { $('fsHelp').hidden = true; }, lap: () => { back = 'run'; zoomC = null; span = 1; state = 'debrief'; ui(); }, dbClose: () => { if (back === 'irl') { span = spanG; state = 'irl'; ui(); } else if (back === 'menu') start(false); else { state = back === 'run' ? 'run' : 'pause'; ui(); } }, irlB: () => { irlV = null; $('irlMsg').textContent = ''; state = 'irl'; ui(); }, irlClose: () => { if (irlV) irlV = null; else state = 'menu'; ui(); }, irlGo: irlStart, irlTry, irlCoach: () => { spanG = span; span = 0; back = 'irl'; zoomC = null; state = 'debrief'; ui(); }, irlExp: irlExport, irlExp2: irlExport, irlRecov: irlRecover, irlDel: () => { const d = $('irlDel'); if (d.textContent === 'Supprimer') { d.textContent = 'Confirmer la suppression'; return; } store.set(irlKey(), { v: 1, list: irlList().filter(x => x.id !== irlV.e.id) }); irlV = null; ui(); }, dbQuit: () => f.quit(), boardB: () => { state = 'board'; drawBoard(); ui(); sync(); }, bdClose: () => { state = 'menu'; ui(); }, acctB: logout, who: () => { state = 'players'; drawPlayers(); ui(); }, howB: () => { back = 'menu'; state = 'help'; ui(); }, hClose: () => { state = 'menu'; ui(); }, introB: () => { introPrime(); intro(); }, viewB: () => { const o = ['chase', 'helmet', 'top']; cfg.view = o[(o.indexOf(cfg.view) + 1) % 3]; save(); ui(); }, resetB: () => { spawn((hint - 6 + T.N) % T.N); toast('Remis en piste : le chrono repart à la ligne', 1800); } }; f[b.id]?.();
+  const f = { go: () => start(false), demo: () => start(true), pauseB: () => { state = 'pause'; ui(); }, resume: () => { state = 'run'; ui(); tiltGo(); }, setB: () => { state = 'prefs'; ui(); }, setClose: () => { state = 'menu'; ui(); }, again: () => { const d = demo; start(d); }, quit: () => { state = 'menu'; demo = false; spawn(); menuTexts(); ui(); }, toDb: () => { back = 'pause'; zoomC = null; state = 'debrief'; ui(); }, coachB: () => { back = 'menu'; zoomC = null; state = 'debrief'; ui(); }, dbZoom: () => { zoomC = null; drawDebrief(); }, fsB: fullscreen, fsB2: fullscreen, fsClose: () => { $('fsHelp').hidden = true; }, lap: () => { back = 'run'; zoomC = null; span = 1; state = 'debrief'; ui(); }, dbClose: () => { if (back === 'irl') { span = spanG; state = 'irl'; ui(); } else if (back === 'menu') start(false); else { state = back === 'run' ? 'run' : 'pause'; ui(); } }, irlB: () => { irlV = null; $('irlMsg').textContent = ''; state = 'irl'; ui(); }, irlClose: () => { if (irlV) irlV = null; else state = 'menu'; ui(); }, irlGo: irlStart, irlTry, irlCoach: () => { spanG = span; span = 0; back = 'irl'; zoomC = null; state = 'debrief'; ui(); }, irlExp: irlExport, irlExp2: irlExport, irlRecov: irlRecover, irlDel: () => { const d = $('irlDel'); if (d.textContent === 'Supprimer') { d.textContent = 'Confirmer la suppression'; return; } store.set(irlKey(), { v: 1, list: irlList().filter(x => x.id !== irlV.e.id) }); irlV = null; ui(); }, dbQuit: () => f.quit(), boardB: () => { state = 'board'; drawBoard(); ui(); sync(); }, bdClose: () => { state = 'menu'; ui(); }, acctB: logout, who: () => who(), lgBack: () => { lg = null; recov = null; who(); }, lgLost: forgot, howB: () => { back = 'menu'; state = 'help'; ui(); }, hClose: () => { state = 'menu'; ui(); }, introB: () => { introPrime(); intro(); }, viewB: () => { const o = ['chase', 'helmet', 'top']; cfg.view = o[(o.indexOf(cfg.view) + 1) % 3]; save(); ui(); }, resetB: () => { spawn((hint - 6 + T.N) % T.N); toast('Remis en piste : le chrono repart à la ligne', 1800); } }; f[b.id]?.();
 });
 
 // ---------- Commandes tactiles ----------

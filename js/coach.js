@@ -82,11 +82,11 @@ export function findSections(T, corners, ref) {
   const { N } = T, step = i => { const j = (i + 1) % N, x = ref.t[j] - ref.t[i]; return j ? x : x + ref.time; };
   const run = (b, dir) => { let s = 0; for (let q = 0, i = dir < 0 ? (b - 1 + N) % N : b; q < N && ref.thr[i] > .9; q++, i = (i + dir + N) % N) s += step(i); return s; };
   const cuts = new Set([0]); for (const c of corners) { const b = c.end; if (Math.min(b, N - b) < 16) continue; if (run(b, -1) + run(b, 1) >= 2.5) cuts.add(b); }
-  // Sur une piste sinueuse (couverte), presque rien n'est à fond 2,5 s : une section de plus de 12 s est recoupée entre deux virages,
+  // Sur une piste sinueuse (couverte), presque rien n'est à fond 2,5 s : une section de plus de 10 s est recoupée entre deux virages,
   // là où le tour de référence reste le plus longtemps à fond, tant que chaque morceau dure au moins 3,5 s.
   const tAt0 = i => i >= N ? ref.time : ref.t[i];
   for (let guard = 0; guard < 12; guard++) { const S = [...cuts].sort((a, b) => a - b); let pick = -1, score = 0;
-    S.forEach((a, k) => { const b = S[k + 1] ?? N; if (tAt0(b) - tAt0(a) <= 12) return;
+    S.forEach((a, k) => { const b = S[k + 1] ?? N; if (tAt0(b) - tAt0(a) <= 10) return;
       for (const c of corners) { const e = c.end; if (e <= a || e >= b || tAt0(e) - tAt0(a) < 3.5 || tAt0(b) - tAt0(e) < 3.5) continue; const r = run(e, -1) + run(e, 1) + 1e-3; if (r > score) { score = r; pick = e; } } });
     if (pick < 0) break; cuts.add(pick); }
   const B = [...cuts].sort((a, b) => a - b), list = n => n.length < 2 ? 'virage ' + n[0] : n.length === 2 ? `virages ${n[0]} et ${n[1]}` : `virages ${n[0]} à ${n[n.length - 1]}`;

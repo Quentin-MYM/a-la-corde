@@ -17,17 +17,18 @@ export const DECOR = {
   // Piste couverte : une halle à charpente métallique, sol en bitume sombre, barrières noires basses à bandeaux,
   // cordes peintes en rouge. Les barrières, les bandeaux et les cordes sont posés tout seuls le long du tracé (voir world.js).
   // indoor : { pad: recul des murs derrière la piste, west: place en plus côté stands, eave / ridge: hauteurs du toit, bay: travée, grid: [de, à] }
+  // Les positions sont en mètres depuis la ligne de départ, sur un tour de 376 m (voir outils/roazhon.mjs).
   'Roazhon': {
     lineW: .11, dark: .6,
-    indoor: { pad: 2.6, west: 15, eave: 6.2, ridge: 8.8, bay: 6, grid: [5, 42] },
-    cones: [[60, 'R', .2], [118, 'L', .25], [205, 'R', .25], [262, 'L', .2], [330, 'R', .25], [398, 'L', .2]],
+    indoor: { pad: 2.6, west: 15, eave: 6.2, ridge: 8.8, bay: 6, grid: [3, 20] },
+    cones: [[45, 'R', .2], [89, 'L', .25], [154, 'R', .25], [197, 'L', .2], [248, 'R', .25], [299, 'L', .2]],
     props: [
       // stands, à l'ouest du couloir de départ : karts rangés en épi, portique des temps en échafaudage rouge avec son écran, comptoir
-      ...Array.from({ length: 14 }, (_, k) => ['box', 452 + (k % 7) * 2.3, 'R', 3.2 + (k / 7 | 0) * 3.4, { w: 1.8, d: 1.25, h: .5, rot: .35, col: [0xe9e8e2, 0x23252b, 0xb5231d][k % 3], top: 0x2b2d31, sh: 0 }]),
-      ...[[-1.1, -1.1], [1.1, -1.1], [-1.1, 1.1], [1.1, 1.1]].map(([a, b]) => ['pole', 476 + a, 'R', 6.5 + b, { h: 4.6, r: .05, col: 0xc0261f }]),
-      ['box', 476, 'R', 6.5, { w: 2.5, d: 2.5, h: .1, y0: 2.3, col: 0x8a6a45, sh: 0 }], ['box', 476, 'R', 6.5, { w: 2.5, d: 2.5, h: .08, y0: 4.5, col: 0xc0261f, sh: 0 }],
-      ['box', 476, 'R', 5.3, { w: 2.3, d: .12, h: 1.3, y0: 3, rot: Math.PI / 2, col: 0x101318, sh: 0 }],
-      ['box', 462, 'R', 12.5, { w: 9, d: 1.1, h: 1.1, col: 0x2a2c31, top: 0xd8d4c8, sh: 0 }],
+      ...Array.from({ length: 14 }, (_, k) => ['box', 340 + (k % 7) * 2.3, 'R', 3.2 + (k / 7 | 0) * 3.4, { w: 1.8, d: 1.25, h: .5, rot: .35, col: [0xe9e8e2, 0x23252b, 0xb5231d][k % 3], top: 0x2b2d31, sh: 0 }]),
+      ...[[-1.1, -1.1], [1.1, -1.1], [-1.1, 1.1], [1.1, 1.1]].map(([a, b]) => ['pole', 358 + a, 'R', 6.5 + b, { h: 4.6, r: .05, col: 0xc0261f }]),
+      ['box', 358, 'R', 6.5, { w: 2.5, d: 2.5, h: .1, y0: 2.3, col: 0x8a6a45, sh: 0 }], ['box', 358, 'R', 6.5, { w: 2.5, d: 2.5, h: .08, y0: 4.5, col: 0xc0261f, sh: 0 }],
+      ['box', 358, 'R', 5.3, { w: 2.3, d: .12, h: 1.3, y0: 3, rot: Math.PI / 2, col: 0x101318, sh: 0 }],
+      ['box', 348, 'R', 12.5, { w: 9, d: 1.1, h: 1.1, col: 0x2a2c31, top: 0xd8d4c8, sh: 0 }],
     ],
   },
   'Lohéac': {

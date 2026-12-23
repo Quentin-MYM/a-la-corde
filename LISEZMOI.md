@@ -1,4 +1,4 @@
-# Papi est mort ?
+# Porsche Club Bretagne : le jeu de karting du club
 
 Web app statique, sans compilation. Pour l'héberger : déposer ce dossier tel quel sur n'importe quel hébergeur HTTPS.
 En local : `python3 -m http.server 8431` dans ce dossier.

@@ -2,11 +2,11 @@
 <html lang="fr">
 <head>
 <meta charset="utf-8">
-<title>Papi est mort ?</title>
+<title>Porsche Club Bretagne</title>
 <meta name="claude:search" content="A 3D karting trainer game for iPhone in landscape, in French, opened with a password. The player picks one of seven drivers. The player drives a rental kart on a real track traced from an aerial photo, with a touch joystick, gas and brake pedals, and follows a racing line coloured green, orange and red. It gives a lap time, a ghost kart and a corner-by-corner debrief. Also known as a racing line simulator or karting game.">
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
 <meta name="apple-mobile-web-app-capable" content="yes"><meta name="mobile-web-app-capable" content="yes">
-<meta name="apple-mobile-web-app-title" content="Papi est mort ?"><meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Porsche Club Bretagne"><meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="robots" content="noindex,nofollow">
 <meta name="theme-color" content="#17181c">
 <link rel="manifest" href="manifest.webmanifest"><link rel="apple-touch-icon" href="icons/icon-180.png"><link rel="icon" href="icons/icon-192.png">
@@ -32,22 +32,26 @@
   </div>
 
   <form id="gate" class="panel" autocomplete="off">
-    <h1>Papi est mort ?</h1>
+    <img class="gLogo" src="icons/icon-192.png" alt="">
+    <h1>Porsche Club Bretagne</h1>
+    <p class="gSub">Le jeu de karting du club. Accès réservé aux membres.</p>
     <label for="pw">Mot de passe</label>
     <div class="row"><input id="pw" type="password" autocapitalize="none" autocorrect="off" spellcheck="false" enterkeyhint="go"><button id="gGo" class="main">Entrer</button></div>
     <p id="gMsg" role="status"></p>
   </form>
 
   <section id="players" class="panel" hidden>
-    <header class="phead"><div><h1>Choisis ton pilote</h1><p>Tu peux en changer quand tu veux, tes temps restent sur ton compte.</p></div><button id="acctB" class="alt">Changer de compte</button></header>
+    <header class="phead"><div><h1>Qui es-tu ?</h1><p id="pSub">Choisis ton personnage : il est protégé par ton mot de passe. L'invité joue sans compte.</p></div><img id="pClub" alt="" hidden><button id="acctB" class="alt" hidden>Me déconnecter</button></header>
     <div id="pList"></div>
+    <p id="pMsg" role="status"></p>
   </section>
 
-  <form id="login" class="panel mid" autocomplete="off" hidden>
-    <div><h1>Ton compte</h1><p>Ton prénom et un petit mot de passe. La première fois, le compte se crée tout seul. Tes temps y sont gardés, quel que soit le personnage.</p></div>
-    <input id="lgUser" type="text" placeholder="Prénom" aria-label="Prénom" maxlength="20" autocapitalize="words" autocorrect="off" spellcheck="false" enterkeyhint="next">
+  <form id="login" class="panel mid" autocomplete="off" novalidate hidden>
+    <div class="lgHead"><img id="lgImg" alt=""><div><h1 id="lgTitle"></h1><p id="lgSub"></p></div></div>
+    <input id="lgMail" type="email" placeholder="Adresse e-mail" aria-label="Adresse e-mail" maxlength="120" autocomplete="email" autocapitalize="none" autocorrect="off" spellcheck="false" inputmode="email" enterkeyhint="next">
     <div class="row"><input id="lgPw" type="password" placeholder="Mot de passe" aria-label="Mot de passe du compte" autocapitalize="none" autocorrect="off" spellcheck="false" enterkeyhint="go"><button id="lgGo" class="main">Entrer</button></div>
     <p id="lgMsg" role="status"></p>
+    <div class="row sm"><button type="button" id="lgBack" class="alt">‹ Retour</button><button type="button" id="lgLost" class="alt">Mot de passe oublié ?</button></div>
   </form>
 
   <section id="board" class="panel mid scroll" hidden>
@@ -58,7 +62,7 @@
   </section>
 
   <section id="menu" class="panel side scroll">
-    <header><h1>Papi est mort ?</h1><button id="who" aria-label="Changer de joueur"><img id="whoImg" alt=""><span id="whoName"></span></button></header>
+    <header><h1>Porsche Club Bretagne</h1><button id="who" aria-label="Changer de joueur"><img id="whoImg" alt=""><span id="whoName"></span></button></header>
     <p id="mInfo"></p>
     <div class="seg" role="group" aria-label="Piste"><button data-k="track" data-v="0">Lohéac</button><button data-k="track" data-v="1">Roazhon</button></div>
     <h2 id="mPlace">Lohéac, Les Clos d'Ahaut</h2>
