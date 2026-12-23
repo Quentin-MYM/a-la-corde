@@ -69,7 +69,7 @@ function tick() {
   if (demo || state === 'menu') want = P.autopilot(T, L, car, loc);
   else {
     const ks = (keys.ArrowLeft || keys.KeyA ? 1 : 0) - (keys.ArrowRight || keys.KeyD ? 1 : 0);
-    want = { steer: ks || (+cfg.tilt ? tiltSteer : inp.steer), thr: keys.ArrowUp || keys.KeyW ? 1 : inp.thr, brk: keys.ArrowDown || keys.KeyS || keys.Space ? 1 : inp.brk };
+    want = { steer: ks || (+cfg.tilt ? tiltSteer : inp.steer), thr: keys.ArrowUp || keys.KeyW ? 1 : inp.thr, brk: keys.Space ? 1 : keys.ArrowDown || keys.KeyS ? P.KART.brakeLock - .03 : inp.brk };   // au clavier : flèche = freinage fort sans bloquer, espace = à fond
     if (+cfg.auto) want.thr = want.brk > .05 ? 0 : 1; // gaz automatique : à fond tant qu'on ne freine pas
   }
   const r = (a, b, up, dn) => a + clamp(b - a, -dn * DT, up * DT);
@@ -147,7 +147,8 @@ function camera(dt) {
   if (window.__cam) { const [dx, dy, dz] = window.__cam; cam.fov = 40; cam.up.set(0, 1, 0); { const c = Math.cos(car.psi), s = Math.sin(car.psi); cam.position.set(car.x + c * dx - s * dz, z + dy, -(car.y + s * dx + c * dz)); } cam.lookAt(car.x, z + .35, -car.y); cam.updateProjectionMatrix(); return; }
   const slip = Math.atan2(car.w, Math.max(3, car.u)); let e = car.psi + slip * .6 + car.r * .09 - camYaw; e = Math.atan2(Math.sin(e), Math.cos(e)); camYaw += e * Math.min(1, dt * 7.5);
   if (cfg.view === 'top') { cam.fov = 50; cam.up.set(Math.cos(camYaw), 0, -Math.sin(camYaw)); cam.position.set(car.x + Math.cos(camYaw) * 6, z + 30, -(car.y + Math.sin(camYaw) * 6)); cam.lookAt(cam.position.x, 0, cam.position.z); }
-  else if (cfg.view === 'helmet') { cam.up.set(0, 1, 0); cam.fov = window.__fov || 70; const c = Math.cos(car.psi), s = Math.sin(car.psi), a = car.psi + clamp(car.r * .22, -.4, .4); cam.position.set(car.x - c * .26, z + 1.02, -(car.y - s * .26)); cam.lookAt(cam.position.x + Math.cos(a) * 10, z - (window.__look ?? 1) + zLook(10) * .5, cam.position.z - Math.sin(a) * 10); }
+  else if (cfg.view === 'helmet') { cam.up.set(0, 1, 0); cam.fov = window.__fov || 70; const c = Math.cos(car.psi), s = Math.sin(car.psi), a = car.psi + clamp(car.r * .22, -.4, .4), hx = .26 + clamp(car.ax, -8, 3) * .011, hy = clamp(car.ay, -12, 12) * .0035;   // la tête part en avant au freinage et vers l'extérieur en appui
+    cam.position.set(car.x - c * hx + s * hy, z + 1.02, -(car.y - s * hx - c * hy)); cam.lookAt(cam.position.x + Math.cos(a) * 10, z - (window.__look ?? 1) + zLook(10) * .5 + clamp(car.ax, -8, 3) * .035, cam.position.z - Math.sin(a) * 10); cam.rotateZ(-clamp(car.ay, -12, 12) * .0032); }
   else { cam.up.set(0, 1, 0); cam.fov = 58 + v * .35; const c = Math.cos(camYaw), s = Math.sin(camYaw), zb = zAt((loc.i - 4 + T.N) % T.N, 0); camP.set(car.x - c * 3.4, Math.max(z, zb * .6 + z * .4) + 2.15, -(car.y - s * 3.7)); cam.position.copy(camP); look.set(car.x + c * 6.5, z + .15 + zLook(8) * .5, -(car.y + s * 6.5)); cam.lookAt(look); }
   cam.updateProjectionMatrix();
 }
@@ -185,7 +186,7 @@ let hudN = 0;
 function hud() {
   const v = Math.hypot(car.u, car.w); txt('spd', String(Math.round(v * 3.6)));
   const a = Math.max(acts[0] || 0, acts[1] || 0, acts[2] || 0), s = $('act'), on = demo || cfg.mode !== 'race'; s.hidden = !on; if (on) { if (s.dataset.a != a) s.dataset.a = a; txt('act', ['Gaz', 'Lève', 'Freine'][a]); }
-  $('pg').style.setProperty('--f', dem.brk > .05 ? 0 : dem.thr); $('pb').style.setProperty('--f', dem.brk); $('pl').style.setProperty('--f', dem.brk); if (demo) $('knob').style.transform = `translateX(${-dem.steer * 52}px)`;
+  $('pg').style.setProperty('--f', dem.brk > .05 ? 0 : dem.thr); { const f = brakeFill(dem.brk); $('pb').style.setProperty('--f', f); $('pl').style.setProperty('--f', f); } { const k = car.lock > .5 && !demo; if (k !== lockOn) { lockOn = k; $('pb').classList.toggle('lock', k); $('pl').classList.toggle('lock', k); } if (k && state === 'run') { if ((lockT += 1 / 60) > .45 && lockTip < 2 && surf.out < 0) { lockTip++; lockT = -8; toast('Roues arrière bloquées : freine moins haut sur la pédale', 3200); } } else if (lockT > 0) lockT = 0; } if (demo) $('knob').style.transform = `translateX(${-dem.steer * 52}px)`;
   if (++hudN % 4) return; minimap(); txt('time', lapOn ? fmt(lapT) : '0,00');
   const R = cfg.mode === 'race' && best && !demo ? best : ref, d = $('delta'); if (lapOn && lapT > .5 && !demo) { const x = lapT - R.t[loc.i]; txt('delta', sgn(x)); d.className = x <= 0 ? 'good' : 'bad'; } else { txt('delta', demo ? 'Démo' : ' '); d.className = ''; }
   txt('ref', (R === ref ? 'Idéal ' : 'Cible ') + fmt(R.time)); txt('best', best ? 'Toi ' + fmt(best.time) : 'Toi –'); if (!(hudN % 60) || !$('trk')._t) { const tb = trackBest(); txt('trk', tb ? `Piste ${fmt(tb.time)} ${tb.p.name}` : 'Piste –'); }
@@ -460,13 +461,17 @@ document.addEventListener('click', e => {
 });
 
 // ---------- Commandes tactiles ----------
-const touches = new Map(), SENS = [.75, 1, 1.35];
+const touches = new Map(), SENS = [.75, 1, 1.35]; let lockOn = false, lockT = 0, lockTip = 0;
 const inUi = t => t.closest?.('button,.panel');
 function steerFrom(dx) { const x = clamp(dx / 58, -1, 1) * 1; const m = Math.min(1, Math.abs(x) * SENS[cfg.sens]); inp.steer = -Math.sign(x) * Math.pow(m, 1.45); $('knob').style.transform = `translateX(${x * 52}px)`; }
 // Les pédales : au pouce droit, Frein puis Gaz. En gaz automatique, tout le côté droit freine.
 // En inclinant le téléphone, les deux pouces sont libres : frein à gauche, gaz à droite (ou frein des deux côtés en gaz automatique).
+// Le frein se dose sur toute la hauteur de la pédale : léger en bas (pour faire pivoter le kart en entrée de virage),
+// fort sur une large zone au milieu, et le quart du haut (hachuré) bloque les roues arrière, comme un coup de pédale trop appuyé.
+const brakeAt = h => { const k = P.KART.brakeLock - .01; return h < .45 ? .1 + h * (.6 - .1) / .45 : h < .8 ? .6 + (h - .45) * (k - .6) / .35 : k + (h - .8) * (1 - k) / .2; };
+const brakeFill = b => { const k = P.KART.brakeLock - .01; return b <= 0 ? 0 : b < .6 ? Math.max(.04, (b - .1) * .45 / .5) : b < k ? .45 + (b - .6) * .35 / (k - .6) : .8 + (b - k) * .2 / (1 - k); };   // hauteur de pédale qui correspond à un freinage donné
 function pedals() {
-  let g = 0, b = 0; for (const t of touches.values()) if (t.kind === 'p') { const left = t.x < VW / 2, R = t.x > VW - insetR() - $('pg').offsetWidth - 26, gas = !+cfg.auto && (+cfg.tilt ? !left : R), pr = clamp((VH - 10 - t.y) / 60, .35, 1); if (gas) g = Math.max(g, pr); else b = Math.max(b, pr); }
+  let g = 0, b = 0; for (const t of touches.values()) if (t.kind === 'p') { const left = t.x < VW / 2, R = t.x > VW - insetR() - $('pg').offsetWidth - 26, gas = !+cfg.auto && (+cfg.tilt ? !left : R); if (gas) g = Math.max(g, clamp((VH - 10 - t.y) / 60, .35, 1)); else { const el = [left ? 'pl' : 'pb', 'pb', 'pl'].map($).find(e => e.offsetHeight), q = el.getBoundingClientRect(); b = Math.max(b, brakeAt(clamp((q.bottom - t.y) / q.height, 0, 1))); } }
   inp.thr = g; inp.brk = b; $('pg').classList.toggle('on', g > 0); $('pb').classList.toggle('on', b > 0); $('pl').classList.toggle('on', b > 0);
 }
 const insetR = () => VW - $("pedals").offsetLeft - $("pedals").offsetWidth;
@@ -516,7 +521,7 @@ function initAudio() {
     engine = { ctx, master, o1, o2, lp, eg, bp, ng }; ctx.resume?.().catch(() => { });
   } catch { engine = null; }
 }
-function sound() { if (!engine || state !== 'run') return; const t = engine.ctx.currentTime, f = car.rpm / 60 * (me?.pitch || 1); engine.o1.frequency.setTargetAtTime(f * 2, t, .04); engine.o2.frequency.setTargetAtTime(f, t, .04); engine.lp.frequency.setTargetAtTime(240 + dem.thr * 700 + car.rpm * .09, t, .05); engine.eg.gain.setTargetAtTime(.1 + dem.thr * .09, t, .05); const g = surf.out > .1, q = clamp(Math.max(car.slide * .6, car.over * .45), 0, 1) * clamp(Math.hypot(car.u, car.w) / 6, 0, 1); engine.bp.frequency.setTargetAtTime(g ? 320 : 950, t, .05); engine.ng.gain.setTargetAtTime(g ? .3 * clamp(car.u / 8, 0, 1) : q * .28, t, .05); }
+function sound() { if (!engine || state !== 'run') return; const t = engine.ctx.currentTime, f = car.rpm / 60 * (me?.pitch || 1); engine.o1.frequency.setTargetAtTime(f * 2, t, .04); engine.o2.frequency.setTargetAtTime(f, t, .04); engine.lp.frequency.setTargetAtTime(240 + dem.thr * 700 + car.rpm * .09, t, .05); engine.eg.gain.setTargetAtTime(.1 + dem.thr * .09, t, .05); const g = surf.out > .1, q = Math.max(car.squeal * .6, clamp(Math.max(car.slide * .6, car.over * .45), 0, 1)) * clamp(Math.hypot(car.u, car.w) / 6, 0, 1); engine.bp.frequency.setTargetAtTime(g ? 320 : car.lock > .5 ? 640 : 900 + car.squeal * 260, t, .05); engine.ng.gain.setTargetAtTime(g ? .3 * clamp(car.u / 8, 0, 1) : q * .28, t, .05); }
 function blip(f, d, g, type = 'sine', w = 0) { if (!engine || !+cfg.sound) return; const c = engine.ctx, o = c.createOscillator(), a = c.createGain(), t = c.currentTime + w; o.type = type; o.frequency.setValueAtTime(f, t); a.gain.setValueAtTime(g, t); a.gain.exponentialRampToValueAtTime(.001, t + d); o.connect(a); a.connect(c.destination); o.start(t); o.stop(t + d); }
 let lastThump = 0; function thump(v) { const n = performance.now(); if (n - lastThump < 200 || state !== 'run') return; lastThump = n; blip(70, .22, clamp(v * .08, .05, .4), 'triangle'); } const beep = pr => { blip(660, .12, .12); if (pr) { blip(880, .14, .12, 'sine', .12); blip(1320, .3, .12, 'sine', .24); } };
 
