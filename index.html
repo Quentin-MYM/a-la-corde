@@ -1,0 +1,85 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<title>À la corde</title>
+<meta name="claude:search" content="A 3D karting trainer game for iPhone in landscape, in French, opened with a password. The player picks one of seven drivers. The player drives a rental kart on a real track traced from an aerial photo, with a touch joystick, gas and brake pedals, and follows a racing line coloured green, orange and red. It gives a lap time, a ghost kart and a corner-by-corner debrief. Also known as a racing line simulator or karting game.">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes"><meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="À la corde"><meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="robots" content="noindex,nofollow">
+<meta name="theme-color" content="#17181c">
+<link rel="manifest" href="manifest.webmanifest"><link rel="apple-touch-icon" href="icons/icon-180.png"><link rel="icon" href="icons/icon-192.png">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow+Semi+Condensed:ital,wght@0,500;0,600;0,700;1,800&display=swap" media="print" onload="this.media='all'">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div id="app" data-s="menu">
+  <canvas id="gl"></canvas>
+  <div id="load">Préparation de la piste…</div>
+
+  <div id="hud" hidden>
+    <div id="tl"><button id="pauseB" aria-label="Pause"><svg viewBox="0 0 24 24"><path d="M7 5h4v14H7zM13 5h4v14h-4z"/></svg></button><button id="viewB" aria-label="Changer de vue"><svg viewBox="0 0 24 24"><path d="M3 7h11v10H3zM15 11l6-4v10l-6-4z"/></svg></button><button id="resetB" aria-label="Remettre en piste"><svg viewBox="0 0 24 24"><path d="M12 5V1L6 6l6 5V7a5 5 0 1 1-5 5H5a7 7 0 1 0 7-7z"/></svg></button></div>
+    <canvas id="map"></canvas>
+    <div id="clock"><b id="time">0,00</b><span id="delta"> </span></div>
+    <img id="hudImg" alt=""><div id="refs"><span id="ref"></span><span id="best"></span></div>
+    <div id="speed"><b id="spd">0</b><small>km/h</small><span id="act" data-a="0">Gaz</span></div>
+    <div id="joy"><span class="ar">‹</span><span id="knob"></span><span class="ar">›</span></div>
+    <div id="pedals"><div id="pb" class="ped"><span>Frein</span></div><div id="pg" class="ped"><span>Gaz</span></div></div>
+    <div id="toast" role="status"></div>
+    <button id="lap"><span class="r"><b id="lcTime"></b><em id="lcM"></em><span id="lcD"></span></span><span id="lcTip"></span><u>Voir le débrief</u></button>
+  </div>
+
+  <form id="gate" class="panel" autocomplete="off">
+    <h1>À la corde</h1>
+    <label for="pw">Mot de passe</label>
+    <div class="row"><input id="pw" type="password" autocapitalize="none" autocorrect="off" spellcheck="false" enterkeyhint="go"><button id="gGo" class="main">Entrer</button></div>
+    <p id="gMsg" role="status"></p>
+  </form>
+
+  <section id="players" class="panel" hidden>
+    <h1>Qui prend le volant ?</h1>
+    <div id="pList"></div>
+  </section>
+
+  <section id="menu" class="panel side scroll">
+    <header><h1>À la corde</h1><button id="who" aria-label="Changer de joueur"><img id="whoImg" alt=""><span id="whoName"></span></button></header>
+    <p id="mInfo"></p>
+    <h2>Lohéac, Les Clos d'Ahaut</h2>
+    <div class="seg"><button data-k="rev" data-v="0">Départ vers la gauche</button><button data-k="rev" data-v="1">Départ vers la droite</button></div>
+    <div class="seg"><button data-k="mode" data-v="learn">Ligne complète</button><button data-k="mode" data-v="brake">Freinages seuls</button><button data-k="mode" data-v="race">Sans aide</button></div>
+    <div class="row"><button id="go" class="main">Rouler</button><button id="demo" class="alt">Voir la démo</button><button id="howB" class="alt">Aide</button></div>
+    <p id="mBest"></p>
+    <p id="a2hs" hidden>Plein écran : Partager, puis Sur l'écran d'accueil.</p>
+  </section>
+
+  <section id="pause" class="panel mid scroll" hidden>
+    <div class="row top"><button id="resume" class="main">Reprendre</button><button id="toDb" class="alt">Débrief</button><button id="again" class="alt">Recommencer</button><button id="quit" class="alt">Menu</button></div>
+    <dl>
+      <dt>Ligne</dt><dd class="seg"><button data-k="mode" data-v="learn">Complète</button><button data-k="mode" data-v="brake">Freinages</button><button data-k="mode" data-v="race">Sans</button></dd>
+      <dt>Vue</dt><dd class="seg"><button data-k="view" data-v="chase">Suivi</button><button data-k="view" data-v="helmet">Casque</button><button data-k="view" data-v="top">Dessus</button></dd>
+      <dt>Fantôme</dt><dd class="seg"><button data-k="ghost" data-v="ideal">Idéal</button><button data-k="ghost" data-v="best">Mon record</button><button data-k="ghost" data-v="none">Aucun</button></dd>
+      <dt>Direction</dt><dd class="seg"><button data-k="sens" data-v="0">Douce</button><button data-k="sens" data-v="1">Normale</button><button data-k="sens" data-v="2">Vive</button></dd>
+      <dt>Son</dt><dd class="seg"><button data-k="sound" data-v="1">Oui</button><button data-k="sound" data-v="0">Non</button></dd>
+    </dl>
+  </section>
+
+  <section id="debrief" class="panel full" hidden>
+    <div class="l"><canvas id="dbMap"></canvas></div>
+    <div class="rr"><header><div><h1 id="dbTitle"></h1><p id="dbSub"></p></div><button id="dbClose" class="main">Rouler</button></header>
+    <ul id="dbList" class="scroll"></ul>
+    <p class="key"><i class="dash"></i> idéal <i style="background:#2fdc62"></i> bonne vitesse <i style="background:#ffa01e"></i> un peu lent <i style="background:#ff3b2f"></i> trop lent</p></div>
+  </section>
+
+  <section id="help" class="panel mid scroll" hidden>
+    <h1>Suivre la ligne</h1>
+    <ul class="how"><li><i style="background:#21db52"></i><span><b>Vert</b> : accélère à fond.</span></li><li><i style="background:#ff940a"></i><span><b>Orange</b> : lève le pied, sans freiner.</span></li><li><i style="background:#ff211a"></i><span><b>Rouge</b> : freine.</span></li><li><i class="cone" style="--c:#1f6fe0"></i><span><b>Cône bleu</b> : commence à tourner ici.</span></li><li><i class="cone" style="--c:#ffd21a"></i><span><b>Cône jaune</b> : la corde, frôle ce point.</span></li></ul>
+    <p>Les couleurs tiennent compte de ta vitesse réelle : si tu arrives trop vite, le rouge vient plus tôt.</p>
+    <p>Pouce gauche n'importe où à gauche pour tourner. Pouce droit sur Gaz ou Frein : plus tu appuies haut, plus c'est fort. Comme sur le vrai SR4, le frein coupe les gaz.</p>
+    <button id="hClose" class="main">Compris</button>
+  </section>
+</div>
+<script>addEventListener('error',function(e){var l=document.getElementById('load');if(l)l.textContent='Le jeu n\'a pas pu démarrer sur ce navigateur. '+(e.message||'')})</script>
+<script type="module" src="js/main.js"></script>
+</body>
+</html>

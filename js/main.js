@@ -1,0 +1,249 @@
+import * as P from './physics.js';
+import * as C from './coach.js';
+import { TRACKS } from './tracks.js';
+import { THREE, buildWorld, buildKart, buildLine } from './world.js';
+
+const $ = id => document.getElementById(id), clamp = (x, a, b) => x < a ? a : x > b ? b : x, DT = 1 / 240;
+const COL = [[.13, .86, .32], [1, .58, .04], [1, .13, .1]], GREY = [.55, .56, .6];
+const store = { get(k, d) { try { const v = JSON.parse(localStorage.getItem('corde.' + k)); return v ?? d; } catch { return d; } }, set(k, v) { try { localStorage.setItem('corde.' + k, JSON.stringify(v)); } catch { } } };
+const cfg = Object.assign({ track: 0, rev: 0, mode: 'learn', view: 'chase', ghost: 'ideal', sens: 1, sound: 1 }, store.get('cfg', {}));
+const save = () => store.set('cfg', cfg);
+const fmt = t => { if (!t && t !== 0) return '–'; const m = Math.floor(t / 60), s = t - m * 60; return (m ? m + ':' + (s < 10 ? '0' : '') : '') + s.toFixed(2).replace('.', ','); };
+const sgn = d => (d < 0 ? '−' : '+') + Math.abs(d).toFixed(2).replace('.', ',');
+
+// ---------- Écran : toujours en paysage, même si l'iPhone est verrouillé en portrait ----------
+const app = $('app'), touchDev = matchMedia('(pointer:coarse)').matches; let rot = false, VW = 1, VH = 1;
+const renderer = new THREE.WebGLRenderer({ canvas: $('gl'), antialias: true, powerPreference: 'high-performance' });
+const scene = new THREE.Scene(), cam = new THREE.PerspectiveCamera(58, 1, .1, 900);
+scene.background = new THREE.Color(0xa9cbe6); scene.fog = new THREE.Fog(0xb9d3e6, 90, 420);
+scene.add(new THREE.HemisphereLight(0xdcecff, 0x7a8250, 2.1)); const sun = new THREE.DirectionalLight(0xfff0d0, 2.2); sun.position.set(-60, 90, 40); scene.add(sun);
+function fit() {
+  const w = innerWidth, h = innerHeight; rot = touchDev && h > w && state !== 'gate'; app.classList.toggle('rot', rot);
+  VW = rot ? h : w; VH = rot ? w : h; app.style.width = VW + 'px'; app.style.height = VH + 'px';
+  app.classList.toggle('low', VH < 350); app.classList.toggle('tight', VH < 410);
+  renderer.setPixelRatio(Math.min(devicePixelRatio || 1, 2)); renderer.setSize(VW, VH, false); cam.aspect = VW / VH; cam.updateProjectionMatrix(); if (state === 'debrief') drawDebrief();
+}
+const local = t => rot ? [t.clientY, innerWidth - t.clientX] : [t.clientX, t.clientY];
+
+// ---------- Circuit ----------
+let T, L, corners, ref, world, lineMesh, best, state = 'gate', demo = false, players = [], me = null;
+const kart = buildKart(), ghost = buildKart(0x2f7bff); scene.add(kart, ghost); ghost.visible = false;
+const bestKey = p => `best.${p.id}.${cfg.track}.${cfg.rev}`;
+// les records d'avant le choix du joueur vont au dernier de la liste
+const bestOf = p => { const b = store.get(bestKey(p), null) || (p === players[players.length - 1] ? store.get(`best.${cfg.track}.${cfg.rev}`, null) : null); return b && b.t && b.t.length === T.N ? b : null; };
+function free(o) { o.traverse(m => { m.geometry?.dispose(); const a = m.material; if (a) { a.map?.dispose(); a.dispose(); } }); scene.remove(o); }
+function loadTrack() {
+  if (world) { free(world.root); free(lineMesh); }
+  const D = TRACKS[cfg.track], off = D.off[cfg.rev]; T = P.buildTrack(D.raw, !!cfg.rev); L = P.profile(T, off); L.off = off;
+  corners = C.findCorners(T, L); ref = C.referenceLap(T, L); world = buildWorld(T, L, corners); lineMesh = buildLine(T, L); scene.add(world.root, lineMesh);
+  best = me ? bestOf(me) : null;
+  mapPath = null; spawn(); menuTexts();
+}
+
+// ---------- Partie ----------
+let car, hint, rec, lapT, lapOn, valid, lapNo, laps = [], offT, lastDebrief = null, lastRec = null, dem = { steer: 0, thr: 0, brk: 0 }, acts = [], lineHit = 0, lineTot = 0, loc, surf, stuck = 0;
+const START = 34;
+function spawn(at) {
+  const i = at ?? T.N - START; car = C.placeKart(T, L, i, at == null ? Math.min(L.v[i], 9) : 3); hint = i; loc = P.locate(T, car.x, car.y, hint); surf = P.surfaceAt(T, loc); lapOn = false; lapT = 0; rec = C.newRec(T.N); valid = true; offT = 0; stuck = 0; lineHit = lineTot = 0; camYaw = car.psi; dem.steer = dem.thr = dem.brk = 0;
+}
+function start(isDemo) {
+  demo = isDemo; laps = []; lapNo = 0; lastDebrief = null; spawn(); state = 'run'; ui(); initAudio(); toast(isDemo ? 'Démo : observe où et quand il freine' : 'Tour de lancement : le chrono part sur la ligne', 3200);
+}
+const inp = { steer: 0, thr: 0, brk: 0 }, keys = {};
+function tick() {
+  let want;
+  if (demo || state === 'menu') want = P.autopilot(T, L, car, loc);
+  else {
+    const ks = (keys.ArrowLeft || keys.KeyA ? 1 : 0) - (keys.ArrowRight || keys.KeyD ? 1 : 0);
+    want = { steer: ks || inp.steer, thr: keys.ArrowUp || keys.KeyW ? 1 : inp.thr, brk: keys.ArrowDown || keys.KeyS || keys.Space ? 1 : inp.brk };
+  }
+  const r = (a, b, up, dn) => a + clamp(b - a, -dn * DT, up * DT);
+  dem.steer = keys.ArrowLeft || keys.ArrowRight || keys.KeyA || keys.KeyD ? r(dem.steer, want.steer, 3.2, 3.2) : want.steer; dem.thr = r(dem.thr, want.thr, 7, 12); dem.brk = r(dem.brk, want.brk, 6, 12);
+  P.stepKart(car, dem, DT, surf);
+  loc = P.locate(T, car.x, car.y, hint); const hit = P.collide(T, car, loc); if (hit > 1.2) thump(hit);
+  surf = P.surfaceAt(T, loc); if (lapOn) lapT += DT;
+  if (surf.out > .75) { offT += DT; if (offT > .12 && valid && lapOn) { valid = false; if (!demo && state === 'run') toast('Hors piste : ce tour ne compte pas', 1800); } } else offT = 0;
+  if (loc.i !== hint) {
+    const fwd = (loc.i - hint + T.N) % T.N < T.N / 2, V = Math.hypot(car.u, car.w);
+    if (fwd) {
+      if (hint > T.N * .8 && loc.i < T.N * .2) lapDone();
+      if (lapOn) { C.sample(rec, hint, loc.i, T.N, { t: lapT, v: V, n: loc.n, thr: dem.thr, brk: dem.brk, st: dem.steer }); lineTot++; if (Math.abs(loc.n - L.off[loc.i]) < .75) lineHit++; }
+    }
+    hint = loc.i;
+  }
+}
+function lapDone() {
+  // instant exact du passage sur la ligne
+  const over = clamp(loc.s / Math.max(2, car.u), 0, DT);
+  if (lapOn && rec.full >= T.N - 4) {
+    rec.time = lapT - over; if (state === 'run' && !demo) {
+      const time = rec.time, pr = valid && (!best || time < best.time), d = C.debrief(T, L, corners, rec, ref), w = d.slice().sort((a, b) => b.lost - a.lost)[0];
+      lastRec = rec; lastDebrief = { d, time, valid, pr, line: Math.round(100 * lineHit / Math.max(1, lineTot)), n: ++lapNo }; laps.push({ time, valid });
+      if (pr) { best = rec; const q = a => Array.from(a, v => +v.toFixed(3)); store.set(bestKey(me), { time, t: q(rec.t), v: q(rec.v), n: q(rec.n), thr: q(rec.thr), brk: q(rec.brk), st: q(rec.st) }); }
+      lapCard(lastDebrief, w);
+    }
+  }
+  lapOn = true; lapT = over; rec = C.newRec(T.N); valid = surf.out < .75; lineHit = lineTot = 0;
+}
+function medal(t) { const d = t - ref.time; return d < .8 ? 'Or' : d < 2 ? 'Argent' : d < 4 ? 'Bronze' : ''; }
+
+// ---------- Affichage ----------
+let camYaw = 0, orbit = 0; const camP = new THREE.Vector3(), look = new THREE.Vector3();
+const zAt = (i, f) => P.lerpAt(T, T.z, i, f);
+function camera(dt) {
+  const z = zAt(loc.i, loc.f), v = Math.hypot(car.u, car.w);
+  if (state === 'menu') { orbit += dt * .05; cam.fov = 46; cam.updateProjectionMatrix(); const a = -1.2 + Math.sin(orbit) * .35, d = 128; cam.position.set(Math.cos(a) * d * .55 - 2, 92, -Math.sin(a) * d * .8); cam.up.set(0, 1, 0); cam.setViewOffset(VW, VH, -VW * .2, 0, VW, VH); cam.lookAt(0, 0, 2); return; }
+  cam.clearViewOffset();
+  const slip = Math.atan2(car.w, Math.max(3, car.u)); let e = car.psi + slip * .6 + car.r * .09 - camYaw; e = Math.atan2(Math.sin(e), Math.cos(e)); camYaw += e * Math.min(1, dt * 7.5);
+  if (cfg.view === 'top') { cam.fov = 50; cam.up.set(Math.cos(camYaw), 0, -Math.sin(camYaw)); cam.position.set(car.x + Math.cos(camYaw) * 6, z + 30, -(car.y + Math.sin(camYaw) * 6)); cam.lookAt(cam.position.x, 0, cam.position.z); }
+  else if (cfg.view === 'helmet') { cam.up.set(0, 1, 0); cam.fov = 70; const c = Math.cos(car.psi), s = Math.sin(car.psi), a = car.psi + clamp(car.r * .22, -.4, .4); cam.position.set(car.x - c * .26, z + 1.02, -(car.y - s * .26)); cam.lookAt(cam.position.x + Math.cos(a) * 10, z - .7 + zLook(10) * .5, cam.position.z - Math.sin(a) * 10); }
+  else { cam.up.set(0, 1, 0); cam.fov = 58 + v * .35; const c = Math.cos(camYaw), s = Math.sin(camYaw), zb = zAt((loc.i - 4 + T.N) % T.N, 0); camP.set(car.x - c * 3.7, Math.max(z, zb * .6 + z * .4) + 2.15, -(car.y - s * 3.7)); cam.position.copy(camP); look.set(car.x + c * 6.5, z + .15 + zLook(8) * .5, -(car.y + s * 6.5)); cam.lookAt(look); }
+  cam.updateProjectionMatrix();
+}
+const zLook = d => T.z[(loc.i + d) % T.N] - T.z[loc.i];
+const AHEAD = 85;
+function paint() {
+  const show = demo || state === 'menu' ? 'learn' : cfg.mode; lineMesh.visible = show !== 'race'; world.marks.visible = show !== 'race'; if (show === 'race' && !demo) { C.actions(T, L, loc.i, Math.max(3, Math.hypot(car.u, car.w)), 6, acts); return; }
+  const v = Math.max(3, Math.hypot(car.u, car.w)), n = state === 'menu' ? T.N : AHEAD; C.actions(T, L, loc.i, v, n, acts);
+  for (let q = 0; q < T.N; q++) {
+    const i = (loc.i + q) % T.N; let c = GREY, a = 0;
+    if (q < n) { c = COL[acts[q]]; a = state === 'menu' ? 1 : .92 * clamp((AHEAD - q) / 25, 0, 1); if (show === 'brake' && acts[q] === C.GO) a = 0; }
+    else if (q > T.N - 6) a = 0;
+    lineMesh.paint(i, c, a);
+  }
+  lineMesh.flush();
+}
+function ghostPose(t) {
+  const g = demo ? null : cfg.ghost === 'ideal' ? ref : cfg.ghost === 'best' ? best : null; ghost.visible = !!g && state !== 'menu' && lapOn && t < g.time - .05; if (!ghost.visible) return;
+  let a = 0, b = T.N - 1; while (b - a > 1) { const m = (a + b) >> 1; g.t[m] <= t ? a = m : b = m; }
+  const f = clamp((t - g.t[a]) / Math.max(1e-4, g.t[b] - g.t[a]), 0, 1), at = i => [T.x[i] + T.nx[i] * g.n[i], T.y[i] + T.ny[i] * g.n[i]], p = at(a), q = at(b), dist = Math.hypot(q[0] - car.x, q[1] - car.y);
+  if (dist < 4) { ghost.visible = false; return; }
+  ghost.pose({ x: p[0] + (q[0] - p[0]) * f, y: p[1] + (q[1] - p[1]) * f, psi: Math.atan2(q[1] - p[1], q[0] - p[0]), wheel: 0, u: g.v[a] }, zAt(a, 0), 0, 1 / 60);
+}
+let mapPath = null;
+function mapXY(w, h, pad) { const x0 = Math.min(...T.x), x1 = Math.max(...T.x), y0 = Math.min(...T.y), y1 = Math.max(...T.y), k = Math.min((w - 2 * pad) / (x1 - x0), (h - 2 * pad) / (y1 - y0)), ox = (w - k * (x1 - x0)) / 2, oy = (h - k * (y1 - y0)) / 2; const f = (x, y) => [ox + (x - x0) * k, oy + (y1 - y) * k]; f.k = k; return f; }
+function canvas(el) { const r = Math.min(devicePixelRatio || 1, 3), w = el.clientWidth, h = el.clientHeight; if (el.width !== Math.round(w * r)) { el.width = Math.round(w * r); el.height = Math.round(h * r); } const g = el.getContext('2d'); g.setTransform(r, 0, 0, r, 0, 0); g.clearRect(0, 0, w, h); return [g, w, h]; }
+function minimap() {
+  const el = $('map'), [g, w, h] = canvas(el); if (!w) return; if (!mapPath || mapPath.w !== w) { const f = mapXY(w, h, 6), p = new Path2D(); for (let i = 0; i < T.N; i += 2) { const q = f(T.x[i], T.y[i]); i ? p.lineTo(...q) : p.moveTo(...q); } p.closePath(); mapPath = { w, f, p }; }
+  g.lineJoin = 'round'; g.strokeStyle = 'rgba(20,21,26,.6)'; g.lineWidth = 6; g.stroke(mapPath.p); g.strokeStyle = '#fff'; g.lineWidth = 3; g.stroke(mapPath.p);
+  const dot = (x, y, c) => { const q = mapPath.f(x, y); g.fillStyle = c; g.beginPath(); g.arc(q[0], q[1], 4.5, 0, 7); g.fill(); g.strokeStyle = '#fff'; g.lineWidth = 1.5; g.stroke(); };
+  if (ghost.visible) dot(ghost.position.x, -ghost.position.z, '#2f7bff'); dot(car.x, car.y, '#d6281f');
+}
+const txt = (id, s) => { const e = $(id); if (e._t !== s) { e._t = s; e.textContent = s; } };
+let hudN = 0;
+function hud() {
+  const v = Math.hypot(car.u, car.w); txt('spd', String(Math.round(v * 3.6)));
+  const a = Math.max(acts[0] || 0, acts[1] || 0, acts[2] || 0), s = $('act'), on = demo || cfg.mode !== 'race'; s.hidden = !on; if (on) { if (s.dataset.a != a) s.dataset.a = a; txt('act', ['Gaz', 'Lève', 'Freine'][a]); }
+  $('pg').style.setProperty('--f', dem.brk > .05 ? 0 : dem.thr); $('pb').style.setProperty('--f', dem.brk); if (demo) $('knob').style.transform = `translateX(${-dem.steer * 52}px)`;
+  if (++hudN % 4) return; minimap(); txt('time', lapOn ? fmt(lapT) : '0,00');
+  const R = cfg.mode === 'race' && best && !demo ? best : ref, d = $('delta'); if (lapOn && lapT > .5 && !demo) { const x = lapT - R.t[loc.i]; txt('delta', sgn(x)); d.className = x <= 0 ? 'good' : 'bad'; } else { txt('delta', demo ? 'Démo' : ' '); d.className = ''; }
+  txt('ref', (R === ref ? 'Idéal ' : 'Record ') + fmt(R.time)); txt('best', best ? 'Record ' + fmt(best.time) : 'Pas encore de record');
+}
+let toastT = 0; function toast(s, ms) { $('toast').textContent = s; $('toast').classList.add('on'); clearTimeout(toastT); toastT = setTimeout(() => $('toast').classList.remove('on'), ms); }
+let cardT = 0; function lapCard(q, w) {
+  $('lcTime').textContent = fmt(q.time); $('lcD').textContent = q.valid ? sgn(q.time - ref.time) + ' s sur l\'idéal' : 'Tour non compté'; $('lcM').textContent = q.pr ? 'Nouveau record' : medal(q.time) && q.valid ? medal(q.time) : ''; $('lcTip').textContent = w && w.lost > .06 ? `${w.c.name} (${sgn(w.lost)} s) : ${w.tip}` : `Tour parfait ou presque. Bravo ${me.name} !`;
+  $('lap').classList.add('on'); clearTimeout(cardT); cardT = setTimeout(() => $('lap').classList.remove('on'), 6500); beep(q.pr);
+}
+
+function drawDebrief() {
+  const q = lastDebrief; if (!q) return; $('dbTitle').textContent = fmt(q.time) + ' s'; $('dbSub').textContent = `Tour ${q.n}. ${sgn(q.time - ref.time)} s sur l'idéal, sur la ligne ${q.line} % du tour.` + (q.valid ? '' : ' Hors piste, tour non compté.');
+  const [g, w, h] = canvas($('dbMap')), f = mapXY(w, h, 22); g.lineJoin = g.lineCap = 'round';
+  const path = (n, a, b) => { g.beginPath(); for (let i = a; i <= b; i++) { const j = i % T.N, p = f(T.x[j] + T.nx[j] * n(j), T.y[j] + T.ny[j] * n(j)); i === a ? g.moveTo(...p) : g.lineTo(...p); } };
+  for (const [c, x] of [['#fff', 1.2], ['#55555d', 0]]) { g.fillStyle = c; for (let i = 0; i < T.N; i++) { const j = (i + 1) % T.N, e = (k, n) => f(T.x[k] + T.nx[k] * n, T.y[k] + T.ny[k] * n), W = x / f.k; g.beginPath(); g.moveTo(...e(i, T.wl[i] + W)); g.lineTo(...e(j, T.wl[j] + W)); g.lineTo(...e(j, -T.wr[j] - W)); g.lineTo(...e(i, -T.wr[i] - W)); g.fill(); } }
+  g.setLineDash([3, 4]); g.lineWidth = 1.6; g.strokeStyle = '#fff'; path(i => ref.n[i], 0, T.N); g.stroke(); g.setLineDash([]);
+  for (let i = 0; i < T.N; i += 3) { const d = lastRec.v[i] - ref.v[i]; g.strokeStyle = d > -.45 ? '#2fdc62' : d > -1.5 ? '#ffa01e' : '#ff3b2f'; g.lineWidth = 3; path(k => lastRec.n[k], i, Math.min(i + 3, T.N)); g.stroke(); }
+  g.font = '700 13px "Barlow Semi Condensed",sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle';
+  corners.forEach((c, k) => { const s = c.dir, W = s > 0 ? T.wl : T.wr, n = s * (W[c.a] + 16 / f.k), p = f(T.x[c.a] + T.nx[c.a] * n, T.y[c.a] + T.ny[c.a] * n); g.fillStyle = '#17181c'; g.beginPath(); g.arc(p[0], p[1], 9.5, 0, 7); g.fill(); g.fillStyle = '#fff'; g.fillText(k + 1, p[0], p[1] + .5); });
+  const mx = Math.max(.3, ...q.d.map(x => x.lost)), li = $('dbList'); li.replaceChildren(...q.d.map(x => { const e = document.createElement('li'), h3 = document.createElement('b'), t = document.createElement('span'), b = document.createElement('i'), p = document.createElement('p'); h3.textContent = x.c.name; t.textContent = sgn(x.lost) + ' s'; b.style.setProperty('--w', clamp(x.lost / mx, 0, 1) * 100 + '%'); p.textContent = x.tip; e.className = x.lost < .06 ? 'ok' : ''; e.append(h3, t, b, p); return e; }));
+}
+
+// ---------- Menus ----------
+function ui() {
+  app.dataset.s = state; app.classList.toggle('demo', demo); for (const [id, s] of [['gate', 'gate'], ['players', 'players'], ['menu', 'menu'], ['pause', 'pause'], ['debrief', 'debrief'], ['help', 'help']]) $(id).hidden = state !== s; $('hud').hidden = state !== 'run' && state !== 'pause';
+  $('lap').classList.remove('on'); if (state !== 'run') { $('toast').classList.remove('on'); inp.steer = inp.thr = inp.brk = 0; touches.clear(); $('knob').style.transform = ''; }
+  $('toDb').disabled = !lastDebrief; kart.cockpit(cfg.view === 'helmet' && state !== 'menu'); document.querySelectorAll('[data-k]').forEach(b => b.setAttribute('aria-pressed', String(cfg[b.dataset.k]) === b.dataset.v)); if (state === 'debrief') drawDebrief(); if (engine) engine.master.gain.setTargetAtTime(state === 'run' && +cfg.sound ? .5 : 0, engine.ctx.currentTime, .05);
+}
+function menuTexts() { $('mInfo').textContent = `${Math.round(T.L)} m, ${corners.length} virages, un pont. Tour idéal ${fmt(ref.time)} s.`; $('mBest').textContent = best ? `Record de ${me.name} : ${fmt(best.time)} s` : 'Aucun record dans ce sens.'; }
+
+// ---------- Mot de passe et joueurs ----------
+// Noms et photos sont chiffrés : le bon mot de passe est celui qui les déchiffre.
+const bytes = s => Uint8Array.from(atob(s), c => c.charCodeAt(0));
+async function unlock(pw) {
+  const r = await fetch('players.json'); if (!r.ok) throw new Error('réseau'); const f = await r.json(), S = crypto.subtle, k = await S.deriveKey({ name: 'PBKDF2', hash: 'SHA-256', salt: bytes(f.s), iterations: f.n }, await S.importKey('raw', new TextEncoder().encode(pw), 'PBKDF2', false, ['deriveKey']), { name: 'AES-GCM', length: 256 }, false, ['decrypt']);
+  let d; try { d = await S.decrypt({ name: 'AES-GCM', iv: bytes(f.i) }, k, bytes(f.d)); } catch { return false; }
+  players = JSON.parse(new TextDecoder().decode(d)); for (const p of players) p.src = 'data:image/jpeg;base64,' + p.img; return true;
+}
+async function enter(pw, auto) {
+  const m = $('gMsg'), b = $('gGo'); pw = pw.trim().toLowerCase(); if (!pw) return; b.disabled = true; m.textContent = 'Vérification…';
+  try {
+    if (await unlock(pw)) { store.set('pass', pw); $('pw').blur(); m.textContent = ''; state = 'players'; scrollTo(0, 0); fit(); drawPlayers(); ui(); }
+    else { m.textContent = auto ? '' : 'Ce n\'est pas le bon mot de passe.'; if (!auto) $('pw').select(); }
+  } catch { m.textContent = crypto.subtle ? 'Connexion impossible. Réessaie.' : 'Ouvre le jeu avec une adresse en https.'; }
+  b.disabled = false;
+}
+$('gate').addEventListener('submit', e => { e.preventDefault(); enter($('pw').value); });
+function drawPlayers() {
+  $('pList').replaceChildren(...players.map((p, i) => { const b = document.createElement('button'), im = new Image(), n = document.createElement('i'), h = document.createElement('b'), k = document.createElement('span'), t = document.createElement('span'), r = bestOf(p), w = document.createElement('div'); b.dataset.p = i; b.style.setProperty('--c', p.color); im.src = p.src; im.alt = ''; n.textContent = p.num; w.append(im, n); h.textContent = p.name; k.textContent = p.nick; t.className = 'rec'; t.textContent = r ? fmt(r.time) + ' s' : 'Pas de temps'; b.append(w, h, k, t); b.setAttribute('aria-pressed', String(cfg.player === p.id)); return b; }));
+}
+function pick(p) {
+  me = p; cfg.player = p.id; save(); best = bestOf(p); kart.paint(p.color, p.helmet, p.num); for (const id of ['whoImg', 'hudImg']) { $(id).src = p.src; $(id).style.borderColor = p.color; } $('whoName').textContent = p.name;
+  demo = false; state = 'menu'; spawn(); menuTexts(); ui();
+}
+let back = 'menu';
+document.addEventListener('click', e => {
+  const b = e.target.closest('button'); if (!b) return; initAudio();
+  if (b.dataset.p) { pick(players[+b.dataset.p]); return; }
+  if (b.dataset.k) { const k = b.dataset.k, v = b.dataset.v, num = typeof cfg[k] === 'number'; cfg[k] = num ? +v : v; save(); if (k === 'rev' || k === 'track') loadTrack(); ui(); return; }
+  const f = { go: () => start(false), demo: () => start(true), pauseB: () => { state = 'pause'; ui(); }, resume: () => { state = 'run'; ui(); }, again: () => { const d = demo; start(d); }, quit: () => { state = 'menu'; demo = false; spawn(); menuTexts(); ui(); }, toDb: () => { back = 'pause'; state = 'debrief'; ui(); }, lap: () => { back = 'run'; state = 'debrief'; ui(); }, dbClose: () => { state = back === 'run' ? 'run' : 'pause'; ui(); }, dbQuit: () => f.quit(), who: () => { state = 'players'; drawPlayers(); ui(); }, howB: () => { back = 'menu'; state = 'help'; ui(); }, hClose: () => { state = 'menu'; ui(); }, viewB: () => { const o = ['chase', 'helmet', 'top']; cfg.view = o[(o.indexOf(cfg.view) + 1) % 3]; save(); ui(); }, resetB: () => { spawn((hint - 6 + T.N) % T.N); toast('Remis en piste : le chrono repart à la ligne', 1800); } }; f[b.id]?.();
+});
+
+// ---------- Commandes tactiles ----------
+const touches = new Map(), SENS = [.75, 1, 1.35];
+const inUi = t => t.closest?.('button,.panel');
+function steerFrom(dx) { const x = clamp(dx / 58, -1, 1) * 1; const m = Math.min(1, Math.abs(x) * SENS[cfg.sens]); inp.steer = -Math.sign(x) * Math.pow(m, 1.45); $('knob').style.transform = `translateX(${x * 52}px)`; }
+function pedals() {
+  let g = 0, b = 0; for (const t of touches.values()) if (t.kind === 'p') { const R = t.x > VW - insetR() - $('pg').offsetWidth - 26, el = R ? $('pg') : $('pb'), bot = VH - 10, pr = clamp((bot - t.y) / (el.offsetHeight * .5), .35, 1); if (R) g = Math.max(g, pr); else b = Math.max(b, pr); }
+  inp.thr = g; inp.brk = b; $('pg').classList.toggle('on', g > 0); $('pb').classList.toggle('on', b > 0);
+}
+const insetR = () => VW - $("pedals").offsetLeft - $("pedals").offsetWidth;
+function down(id, x, y) { if (x < VW * .45) { for (const t of touches.values()) if (t.kind === 's') return; touches.set(id, { kind: 's', x0: x }); const j = $('joy'); j.style.left = clamp(x - 75, 4, VW * .45 - 130) + 'px'; j.classList.add('on'); steerFrom(0); } else { touches.set(id, { kind: 'p', x, y }); pedals(); } }
+function move(id, x, y) { const t = touches.get(id); if (!t) return; if (t.kind === 's') { let d = x - t.x0; if (Math.abs(d) > 74) t.x0 = x - Math.sign(d) * 74; steerFrom(x - t.x0); } else { t.x = x; t.y = y; pedals(); } }
+function up(id) { const t = touches.get(id); if (!t) return; touches.delete(id); if (t.kind === 's') { steerFrom(0); inp.steer = 0; const j = $('joy'); j.style.left = ''; j.classList.remove('on'); } else pedals(); }
+const opt = { passive: false };
+app.addEventListener('touchstart', e => { if (state !== 'run' || inUi(e.target)) return; e.preventDefault(); if (demo) return; for (const t of e.changedTouches) down(t.identifier, ...local(t)); }, opt);
+app.addEventListener('touchmove', e => { if (state !== 'run') { if (!e.target.closest('.scroll')) e.preventDefault(); return; } e.preventDefault(); for (const t of e.changedTouches) move(t.identifier, ...local(t)); }, opt);
+for (const n of ['touchend', 'touchcancel']) app.addEventListener(n, e => { for (const t of e.changedTouches) up(t.identifier); if (state === 'run' && !inUi(e.target)) e.preventDefault(); }, opt);
+app.addEventListener('mousedown', e => { if (state === 'run' && !demo && !inUi(e.target)) down('m', ...local(e)); }); addEventListener('mousemove', e => move('m', ...local(e))); addEventListener('mouseup', () => up('m'));
+for (const n of ['gesturestart', 'dblclick', 'contextmenu']) document.addEventListener(n, e => e.preventDefault(), opt);
+addEventListener('keydown', e => { if (state === 'gate') return; if (e.code === 'Escape' && state === 'run') { state = 'pause'; ui(); } if (/Arrow|Space/.test(e.code) && state === 'run') e.preventDefault(); keys[e.code] = 1; }); addEventListener('keyup', e => { keys[e.code] = 0; });
+document.addEventListener('visibilitychange', () => { if (document.hidden && state === 'run') { state = 'pause'; ui(); } });
+
+// ---------- Son ----------
+let engine = null;
+function initAudio() {
+  if (engine) { if (engine.ctx.state !== 'running') engine.ctx.resume().catch(() => { }); return; }
+  try {
+    const ctx = new (window.AudioContext || window.webkitAudioContext)(), master = ctx.createGain(); master.gain.value = 0; master.connect(ctx.destination);
+    const o1 = ctx.createOscillator(), o2 = ctx.createOscillator(), lp = ctx.createBiquadFilter(), eg = ctx.createGain(); o1.type = 'sawtooth'; o2.type = 'square'; lp.type = 'lowpass'; lp.frequency.value = 500; eg.gain.value = .12; o1.connect(lp); o2.connect(lp); lp.connect(eg); eg.connect(master); o1.start(); o2.start();
+    const buf = ctx.createBuffer(1, ctx.sampleRate, ctx.sampleRate), d = buf.getChannelData(0); for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1; const ns = ctx.createBufferSource(); ns.buffer = buf; ns.loop = true; const bp = ctx.createBiquadFilter(); bp.type = 'bandpass'; bp.frequency.value = 950; bp.Q.value = 3; const ng = ctx.createGain(); ng.gain.value = 0; ns.connect(bp); bp.connect(ng); ng.connect(master); ns.start();
+    engine = { ctx, master, o1, o2, lp, eg, bp, ng }; ctx.resume?.().catch(() => { });
+  } catch { engine = null; }
+}
+function sound() { if (!engine || state !== 'run') return; const t = engine.ctx.currentTime, f = (28 + car.u * 4.1) * (me?.pitch || 1); engine.o1.frequency.setTargetAtTime(f * 2, t, .04); engine.o2.frequency.setTargetAtTime(f, t, .04); engine.lp.frequency.setTargetAtTime(260 + dem.thr * 650 + car.u * 18, t, .05); engine.eg.gain.setTargetAtTime(.1 + dem.thr * .09, t, .05); const g = surf.out > .1, q = clamp(Math.max(car.slide * .5, car.over * .7), 0, 1) * clamp(car.u / 6, 0, 1); engine.bp.frequency.setTargetAtTime(g ? 320 : 950, t, .05); engine.ng.gain.setTargetAtTime(g ? .3 * clamp(car.u / 8, 0, 1) : q * .28, t, .05); }
+function blip(f, d, g, type = 'sine', w = 0) { if (!engine || !+cfg.sound) return; const c = engine.ctx, o = c.createOscillator(), a = c.createGain(), t = c.currentTime + w; o.type = type; o.frequency.setValueAtTime(f, t); a.gain.setValueAtTime(g, t); a.gain.exponentialRampToValueAtTime(.001, t + d); o.connect(a); a.connect(c.destination); o.start(t); o.stop(t + d); }
+let lastThump = 0; function thump(v) { const n = performance.now(); if (n - lastThump < 200 || state !== 'run') return; lastThump = n; blip(70, .22, clamp(v * .08, .05, .4), 'triangle'); } const beep = pr => { blip(660, .12, .12); if (pr) { blip(880, .14, .12, 'sine', .12); blip(1320, .3, .12, 'sine', .24); } };
+
+// ---------- Boucle ----------
+let last = 0, acc = 0, slowN = 0;
+function frame(now) {
+  requestAnimationFrame(frame); const dt = Math.min(.05, (now - last) / 1000 || .016); last = now;
+  if (state === 'run' || state === 'menu') { acc += dt; while (acc >= DT) { tick(); acc -= DT; if (state !== 'run' && state !== 'menu') break; } }
+  else if (state !== 'pause') return;
+  const z = zAt(loc.i, loc.f), slope = (T.z[(loc.i + 1) % T.N] - T.z[(loc.i + T.N - 1) % T.N]) / (2 * T.ds); kart.pose(car, z + .02 + (surf.out > 0 ? Math.random() * .02 : 0), Math.atan(slope), state === 'run' || state === 'menu' ? dt : 0);
+  paint(); ghostPose(lapT); camera(dt); if (state === 'run' || state === 'pause') hud(); sound(); renderer.render(scene, cam);
+}
+window.__game = { get s() { return { state, lapT, lapNo, laps, v: car.u, i: loc.i, n: loc.n, out: surf.out, slide: car.slide, best: best?.time, ref: ref.time, corners, lastDebrief, calls: renderer.info.render, inp, dem, rot, VW, VH }; }, tick(n) { for (let q = 0; q < n; q++) tick(); }, bot(sc, n) { const o = L.v; const f = L.v.map(v => v * sc); for (let q = 0; q < n && state === 'run'; q++) { L.v = f; const a = P.autopilot(T, L, car, loc); L.v = o; Object.assign(inp, a); tick(); } Object.assign(inp, { steer: 0, thr: 0, brk: 0 }); } };
+addEventListener('resize', fit); addEventListener('orientationchange', () => setTimeout(fit, 250));
+loadTrack(); fit(); ui(); $('load').remove(); requestAnimationFrame(frame); { const p = store.get('pass', ''); if (p) enter(p, true); }
+const standalone = navigator.standalone || matchMedia('(display-mode: standalone)').matches || matchMedia('(display-mode: fullscreen)').matches; let framed = true; try { framed = window.top !== window; } catch { } if (touchDev && !standalone && !framed) $('a2hs').hidden = false;
+if (!framed && 'serviceWorker' in navigator && isSecureContext) navigator.serviceWorker.register('sw.js').catch(() => { });
