@@ -38,15 +38,15 @@
   </form>
 
   <section id="players" class="panel" hidden>
-    <h1>Qui prend le volant ?</h1>
+    <header class="phead"><div><h1>Choisis ton pilote</h1><p>Tu peux en changer quand tu veux, tes temps restent sur ton compte.</p></div><button id="acctB" class="alt">Changer de compte</button></header>
     <div id="pList"></div>
   </section>
 
   <form id="login" class="panel mid" autocomplete="off" hidden>
-    <div class="lhead"><img id="lgImg" alt=""><div><h1 id="lgName"></h1><p id="lgTxt"></p></div></div>
-    <div class="row"><input id="lgPw" type="password" aria-label="Mot de passe du compte" autocapitalize="none" autocorrect="off" spellcheck="false" enterkeyhint="go"><button id="lgGo" class="main">Valider</button></div>
+    <div><h1>Ton compte</h1><p>Ton prénom et un petit mot de passe. La première fois, le compte se crée tout seul. Tes temps y sont gardés, quel que soit le personnage.</p></div>
+    <input id="lgUser" type="text" placeholder="Prénom" aria-label="Prénom" maxlength="20" autocapitalize="words" autocorrect="off" spellcheck="false" enterkeyhint="next">
+    <div class="row"><input id="lgPw" type="password" placeholder="Mot de passe" aria-label="Mot de passe du compte" autocapitalize="none" autocorrect="off" spellcheck="false" enterkeyhint="go"><button id="lgGo" class="main">Entrer</button></div>
     <p id="lgMsg" role="status"></p>
-    <button type="button" id="lgBack" class="alt">Changer de joueur</button>
   </form>
 
   <section id="board" class="panel mid scroll" hidden>

@@ -17,6 +17,10 @@ const app = $('app'), touchDev = matchMedia('(pointer:coarse)').matches; let rot
 const renderer = new THREE.WebGLRenderer({ canvas: $('gl'), antialias: true, powerPreference: 'high-performance' });
 const scene = new THREE.Scene(), cam = new THREE.PerspectiveCamera(58, 1, .1, 900);
 scene.background = new THREE.Color(0xa9cbe6); scene.fog = new THREE.Fog(0xb9d3e6, 90, 420);
+{ // reflets doux sur les plastiques et le métal du kart : un ciel simplifié comme environnement
+  const es = new THREE.Scene(), c = document.createElement('canvas'); c.width = 4; c.height = 64; const q = c.getContext('2d'), gr = q.createLinearGradient(0, 0, 0, 64); gr.addColorStop(0, '#9fc4ee'); gr.addColorStop(.48, '#eef3f8'); gr.addColorStop(.52, '#8a8f84'); gr.addColorStop(1, '#4d5246'); q.fillStyle = gr; q.fillRect(0, 0, 4, 64);
+  const tx = new THREE.CanvasTexture(c); tx.colorSpace = THREE.SRGBColorSpace; es.add(new THREE.Mesh(new THREE.SphereGeometry(10, 16, 12), new THREE.MeshBasicMaterial({ map: tx, side: THREE.BackSide }))); const sunB = new THREE.Mesh(new THREE.SphereGeometry(1.2, 8, 6), new THREE.MeshBasicMaterial({ color: 0xffffff })); sunB.position.set(-5, 7, 3); es.add(sunB);
+  const pm = new THREE.PMREMGenerator(renderer); scene.environment = pm.fromScene(es, .03).texture; scene.environmentIntensity = 1; pm.dispose(); }
 scene.add(new THREE.HemisphereLight(0xdcecff, 0x7a8250, 2.1)); const sun = new THREE.DirectionalLight(0xfff0d0, 2.2); sun.position.set(-60, 90, 40); scene.add(sun);
 const wantRot = () => touchDev && innerHeight > innerWidth && state !== 'gate' && state !== 'login';
 function fit() {
@@ -28,17 +32,17 @@ function fit() {
 const local = t => rot ? [t.clientY, innerWidth - t.clientX] : [t.clientX, t.clientY];
 
 // ---------- Circuit ----------
-let T, L, corners, ref, world, lineMesh, best, state = 'gate', demo = false, players = [], me = null;
+let T, L, corners, ref, world, lineMesh, best, state = 'gate', demo = false, players = [], me = null, acct = null;
 const kart = buildKart(), ghost = buildKart(0x2f7bff); const skids = buildSkids(), lastR = [new THREE.Vector3(), new THREE.Vector3()]; scene.add(kart, ghost, skids); ghost.visible = false;
 const bestKey = p => `best.${p.id}.${cfg.track}.${cfg.rev}`;
-// les records d'avant le choix du joueur vont au dernier de la liste
-const bestOf = p => { const b = store.get(bestKey(p), null) || (p === players[players.length - 1] ? store.get(`best.${cfg.track}.${cfg.rev}`, null) : null); return b && b.t && b.t.length === T.N ? b : null; };
+// les records appartiennent au compte, pas au personnage
+const bestOf = p => { const b = store.get(bestKey(p), null); return b && b.t && b.t.length === T.N ? b : null; };
 function free(o) { o.traverse(m => { m.geometry?.dispose(); const a = m.material; if (a) { a.map?.dispose(); a.dispose(); } }); scene.remove(o); }
 function loadTrack() {
   if (world) { free(world.root); free(lineMesh); }
   const D = TRACKS[cfg.track], off = D.off[cfg.rev]; T = P.buildTrack(D.raw, !!cfg.rev); L = P.profile(T, off); L.off = off;
   corners = C.findCorners(T, L); ref = C.referenceLap(T, L); world = buildWorld(T, L, corners); world.setAds(pubs); lineMesh = buildLine(T, L); scene.add(world.root, lineMesh);
-  best = me ? bestOf(me) : null;
+  best = acct ? bestOf(acct) : null;
   mapPath = null; spawn(); menuTexts();
 }
 
@@ -82,7 +86,7 @@ function lapDone() {
     rec.time = lapT - over; if (state === 'run' && !demo) {
       const time = rec.time, pr = valid && (!best || time < best.time), tb = trackBest(), tr = pr && (!tb || time < tb.time), d = C.debrief(T, L, corners, rec, ref), w = d.slice().sort((a, b) => b.lost - a.lost)[0];
       lastRec = rec; lastDebrief = { d, time, valid, pr, tr, line: Math.round(100 * lineHit / Math.max(1, lineTot)), n: ++lapNo }; laps.push({ time, valid });
-      if (pr) { best = rec; const q = a => Array.from(a, v => +v.toFixed(3)); store.set(bestKey(me), { time, t: q(rec.t), v: q(rec.v), n: q(rec.n), thr: q(rec.thr), brk: q(rec.brk), st: q(rec.st) }); sync(); }
+      if (pr) { best = rec; const q = a => Array.from(a, v => +v.toFixed(3)); store.set(bestKey(acct), { time, t: q(rec.t), v: q(rec.v), n: q(rec.n), thr: q(rec.thr), brk: q(rec.brk), st: q(rec.st) }); sync(); }
       lapCard(lastDebrief, w);
     }
   }
@@ -145,7 +149,7 @@ function hud() {
 }
 let toastT = 0; function toast(s, ms) { $('toast').textContent = s; $('toast').classList.add('on'); clearTimeout(toastT); toastT = setTimeout(() => $('toast').classList.remove('on'), ms); }
 let cardT = 0; function lapCard(q, w) {
-  $('lcTime').textContent = fmt(q.time); $('lcD').textContent = q.valid ? sgn(q.time - ref.time) + ' s sur l\'idéal' : 'Tour non compté'; $('lcM').textContent = q.tr ? 'Record de la piste !' : q.pr ? 'Record personnel' : medal(q.time) && q.valid ? medal(q.time) : ''; $('lcTip').textContent = w && w.lost > .06 ? `${w.c.name} (${sgn(w.lost)} s) : ${w.tip}` : `Tour parfait ou presque. Bravo ${me.name} !`;
+  $('lcTime').textContent = fmt(q.time); $('lcD').textContent = q.valid ? sgn(q.time - ref.time) + ' s sur l\'idéal' : 'Tour non compté'; $('lcM').textContent = q.tr ? 'Record de la piste !' : q.pr ? 'Record personnel' : medal(q.time) && q.valid ? medal(q.time) : ''; $('lcTip').textContent = w && w.lost > .06 ? `${w.c.name} (${sgn(w.lost)} s) : ${w.tip}` : `Tour parfait ou presque. Bravo ${acct.name} !`;
   $('lap').classList.add('on'); clearTimeout(cardT); cardT = setTimeout(() => $('lap').classList.remove('on'), 6500); beep(q.pr);
 }
 
@@ -182,62 +186,69 @@ async function unlock(pw) {
 async function enter(pw, auto) {
   const m = $('gMsg'), b = $('gGo'); pw = pw.trim().toLowerCase(); if (!pw) return; b.disabled = true; m.textContent = 'Vérification…';
   try {
-    if (await unlock(pw)) { store.set('pass', pw); sync(); $('pw').blur(); m.textContent = ''; scrollTo(0, 0); const p = store.get('key', '') && players.find(p => p.id === store.get('session', '')); if (p) pick(p); else { state = 'players'; drawPlayers(); ui(); } }
+    if (await unlock(pw)) { store.set('pass', pw); sync(); $('pw').blur(); m.textContent = ''; scrollTo(0, 0); resume(); }
     else { m.textContent = auto ? '' : 'Ce n\'est pas le bon mot de passe.'; if (!auto) $('pw').select(); }
   } catch { m.textContent = crypto.subtle ? 'Connexion impossible. Réessaie.' : 'Ouvre le jeu avec une adresse en https.'; }
   b.disabled = false;
 }
 $('gate').addEventListener('submit', e => { e.preventDefault(); enter($('pw').value); });
 function drawPlayers() {
-  $('pList').replaceChildren(...players.map((p, i) => { const b = document.createElement('button'), im = new Image(), n = document.createElement('i'), h = document.createElement('b'), k = document.createElement('span'), t = document.createElement('span'), rt = timeOf(p), r = rt && { time: rt }, w = document.createElement('div'); b.dataset.p = i; b.style.setProperty('--c', p.color); im.src = p.src; im.alt = ''; n.textContent = p.num; w.append(im, n); h.textContent = p.name; k.textContent = p.nick; t.className = 'rec'; t.textContent = r ? fmt(r.time) + ' s' : store.get('acct.' + p.id, 0) ? 'Pas de temps' : 'Nouveau'; b.append(w, h, k, t); b.setAttribute('aria-pressed', String(cfg.player === p.id)); return b; }));
+  $('pList').replaceChildren(...players.map((p, i) => { const b = document.createElement('button'), im = new Image(), n = document.createElement('i'), h = document.createElement('b'), k = document.createElement('span'), t = document.createElement('span'), w = document.createElement('div'); b.dataset.p = i; b.style.setProperty('--c', p.color); im.src = p.src; im.alt = ''; n.textContent = p.num; w.append(im, n); h.textContent = p.name; k.textContent = p.nick; t.className = 'rec'; b.append(w, h, k); b.setAttribute('aria-pressed', String(cfg.player === p.id)); return b; }));
 }
-// ---------- Comptes : un prénom (le joueur choisi) et un petit mot de passe ----------
-// Pour l'instant comptes et records restent sur cet appareil.
+// ---------- Comptes : un prénom et un petit mot de passe, puis n'importe quel personnage ----------
 const b64 = u => btoa(String.fromCharCode(...new Uint8Array(u)));
 async function pwHash(pw, salt) { const S = crypto.subtle; return b64(await S.deriveBits({ name: 'PBKDF2', hash: 'SHA-256', salt: bytes(salt), iterations: 100000 }, await S.importKey('raw', new TextEncoder().encode(pw), 'PBKDF2', false, ['deriveBits']), 256)); }
-let logP = null;
-function choose(p) {
-  if (store.get('session', '') === p.id && store.get('key', '')) return pick(p);
-  logP = p; const a = store.get('acct.' + p.id, null); $('lgImg').src = p.src; $('lgImg').style.borderColor = p.color; $('lgName').textContent = p.name; $('lgTxt').textContent = a || online && Object.keys(remote).some(k => k.startsWith(p.id + '.')) ? 'Entre ton mot de passe.' : 'Première fois : choisis un petit mot de passe (4 caractères ou plus). Il protège tes records.'; $('lgMsg').textContent = ''; $('lgPw').value = ''; $('lgPw').autocomplete = a ? 'off' : 'new-password';
-  state = 'login'; ui(); if (!touchDev) $('lgPw').focus();
+const cap = s => s.replace(/(^|[\s-])(\p{L})/gu, (m, a, b) => a + b.toUpperCase());
+// après le mot de passe du jeu : compte déjà ouvert sur cet appareil, sinon écran de connexion
+function resume() {
+  let q = store.get('session', null); if (typeof q === 'string') q = { id: q, name: cap(q) };
+  if (q && q.id && store.get('key', '')) { acct = q; afterLogin(); } else { state = 'login'; $('lgMsg').textContent = ''; ui(); if (!touchDev) $('lgUser').focus(); }
 }
+function afterLogin() { const c = players.find(p => p.id === store.get('char.' + acct.id, '')); if (c) pick(c); else { state = 'players'; drawPlayers(); ui(); } }
+function logout() { store.set('session', null); store.set('key', ''); acct = null; me = null; best = null; $('lgPw').value = ''; state = 'login'; ui(); }
 $('login').addEventListener('submit', async e => {
-  e.preventDefault(); const p = logP, pw = $('lgPw').value, m = $('lgMsg'), a = store.get('acct.' + p.id, null);
-  if (pw.length < 4) { m.textContent = 'Il faut au moins 4 caractères.'; return; }
-  const bad = () => { m.textContent = 'Ce n\'est pas le bon mot de passe.'; $('lgPw').select(); };
-  m.textContent = '…'; const k = await pwHash(pw, btoa('corde:' + p.id)), r = await rpc('corde_login', { p_player: p.id, p_secret: k });
+  e.preventDefault(); const name = $('lgUser').value.trim().replace(/\s+/g, ' '), id = name.toLowerCase(), pw = $('lgPw').value, m = $('lgMsg'), a = store.get('acct.' + id, null);
+  if (!/^[\p{L}\p{N}][\p{L}\p{N} '-]{1,19}$/u.test(name)) { m.textContent = 'Écris ton prénom (2 à 20 lettres).'; return; }
+  if (pw.length < 4) { m.textContent = 'Le mot de passe doit faire au moins 4 caractères.'; return; }
+  const bad = () => { m.textContent = 'Ce prénom existe déjà avec un autre mot de passe.'; $('lgPw').select(); };
+  m.textContent = '…'; const k = await pwHash(pw, b64(new TextEncoder().encode('corde:' + id))), r = await rpc('corde_login', { p_player: id, p_secret: k });
   if (r === 'bad') return bad();
   if (r === null && a && !(a.k ? a.k === k : await pwHash(pw, a.s) === a.h)) return bad(); // hors ligne : compte de l'appareil
-  store.set('acct.' + p.id, { k }); store.set('key', k);
-  store.set('session', p.id); $('lgPw').value = ''; $('lgPw').blur(); scrollTo(0, 0); pick(p);
+  acct = { id, name: cap(name) }; store.set('acct.' + id, { k, name: acct.name }); store.set('key', k); store.set('session', acct);
+  const L2 = store.get('accts', []).filter(x => x.id !== id); L2.push(acct); store.set('accts', L2);
+  m.textContent = ''; $('lgPw').value = ''; $('lgPw').blur(); $('lgUser').blur(); scrollTo(0, 0); afterLogin();
 });
 // ---------- Classement partagé : les records de tous les téléphones ----------
-const online = !!(ONLINE.url && ONLINE.key); let remote = store.get('remote', {});
+const online = !!(ONLINE.url && ONLINE.key); let remote = store.get('remote', {}), remoteAv = store.get('remoteAv', {});
 async function rpc(fn, args) { if (!online) return null; try { const r = await fetch(`${ONLINE.url}/rest/v1/rpc/${fn}`, { method: 'POST', headers: { apikey: ONLINE.key, Authorization: 'Bearer ' + ONLINE.key, 'Content-Type': 'application/json' }, body: JSON.stringify(args) }); return r.ok ? await r.json() : null; } catch { return null; } }
 const timeOf = (p, tr = cfg.track, rv = +cfg.rev) => { const b = tr === cfg.track && rv === +cfg.rev ? bestOf(p) : store.get(`best.${p.id}.${tr}.${rv}`, null), l = b ? b.time : 1e9, q = remote[`${p.id}.${tr}.${rv}`] || 1e9, t = Math.min(l, q); return t < 1e9 ? t : null; };
 async function sync() {
   const rows = await rpc('corde_board', {}); if (!Array.isArray(rows)) return;
-  remote = {}; for (const q of rows) remote[`${q.player}.${q.track}.${q.rev}`] = +q.time_s; store.set('remote', remote);
+  remote = {}; remoteAv = {}; for (const q of rows) { remote[`${q.player}.${q.track}.${q.rev}`] = +q.time_s; if (q.avatar) remoteAv[q.player] = q.avatar; } store.set('remote', remote); store.set('remoteAv', remoteAv);
   const k = store.get('key', ''); // mes temps faits hors ligne ou avant le branchement
-  if (me && k) for (let tr = 0; tr < TRACKS.length; tr++) for (const rv of [0, 1]) { const b = store.get(`best.${me.id}.${tr}.${rv}`, null), id = `${me.id}.${tr}.${rv}`; if (b && b.time && !(remote[id] <= b.time + .0005)) { if (await rpc('corde_submit', { p_player: me.id, p_secret: k, p_track: tr, p_rev: rv, p_time: +b.time.toFixed(3) }) === 'ok') remote[id] = +b.time.toFixed(3); } }
+  if (acct && me && k) for (let tr = 0; tr < TRACKS.length; tr++) for (const rv of [0, 1]) { const b = store.get(`best.${acct.id}.${tr}.${rv}`, null), id = `${acct.id}.${tr}.${rv}`; if (b && b.time && (!(remote[id] <= b.time + .0005) || remoteAv[acct.id] !== me.id)) { if (await rpc('corde_submit', { p_player: acct.id, p_secret: k, p_track: tr, p_rev: rv, p_time: +b.time.toFixed(3), p_avatar: me.id }) === 'ok') { remote[id] = Math.min(remote[id] || 1e9, +b.time.toFixed(3)); remoteAv[acct.id] = me.id; } } }
   if (state === 'menu') menuTexts(); if (state === 'board') drawBoard(); if (state === 'players') drawPlayers();
 }
-const trackBest = () => { let o = null; for (const p of players) { const t = timeOf(p); if (t && (!o || t < o.time)) o = { p, time: t }; } return o; };
+// tous les comptes connus : ceux de cet appareil et ceux du classement partagé, avec leur personnage
+const people = () => { const m = new Map(); for (const k of Object.keys(remote)) { const id = k.split('.').slice(0, -2).join('.'); m.set(id, { id, name: cap(id) }); } for (const a of store.get('accts', [])) m.set(a.id, a); if (acct) m.set(acct.id, acct); return [...m.values()]; };
+const charOf = a => players.find(p => p.id === (a.id === acct?.id && me ? me.id : store.get('char.' + a.id, '') || remoteAv[a.id]));
+const initial = a => 'data:image/svg+xml,' + encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><rect width="64" height="64" fill="#3a3d44"/><text x="32" y="43" font-family="sans-serif" font-weight="700" font-size="30" fill="#fff" text-anchor="middle">${a.name[0]}</text></svg>`);
+const trackBest = () => { let o = null; for (const p of people()) { const t = timeOf(p); if (t && (!o || t < o.time)) o = { p, time: t }; } return o; };
 function drawBoard() {
-  const rows = players.map(p => { const t = timeOf(p); return { p, b: t && { time: t } }; }).sort((a, b) => (a.b ? a.b.time : 1e9) - (b.b ? b.b.time : 1e9)), top = rows[0].b;
+  const rows = people().map(p => { const t = timeOf(p); return { p, b: t && { time: t } }; }).sort((a, b) => (a.b ? a.b.time : 1e9) - (b.b ? b.b.time : 1e9)), top = rows[0] && rows[0].b;
   $('bdSub').textContent = `${TRACKS[cfg.track].name}, départ vers la ${cfg.rev ? 'droite' : 'gauche'}. Idéal ${fmt(ref.time)} s. ${online ? 'Classement partagé.' : 'Records de cet appareil.'}`;
-  $('bdList').replaceChildren(...rows.map(({ p, b }, i) => { const li = document.createElement('li'), n = document.createElement('i'), im = new Image(), h = document.createElement('b'), t = document.createElement('span'), g = document.createElement('small'); n.textContent = b ? i + 1 : '–'; im.src = p.src; im.alt = ''; im.style.borderColor = p.color; h.textContent = p.name; t.textContent = b ? fmt(b.time) + ' s' : 'Pas de temps'; g.textContent = b ? (i ? sgn(b.time - top.time) : 'Record de la piste') : ''; if (p === me) li.className = 'me'; li.append(n, im, h, g, t); return li; }));
+  $('bdList').replaceChildren(...rows.map(({ p, b }, i) => { const li = document.createElement('li'), n = document.createElement('i'), im = new Image(), h = document.createElement('b'), t = document.createElement('span'), g = document.createElement('small'), c = charOf(p); n.textContent = b ? i + 1 : '–'; im.src = c ? c.src : initial(p); im.alt = ''; im.style.borderColor = c ? c.color : '#3a3d44'; h.textContent = p.name; t.textContent = b ? fmt(b.time) + ' s' : 'Pas de temps'; g.textContent = b ? (i ? sgn(b.time - top.time) : 'Record de la piste') : ''; if (p.id === acct?.id) li.className = 'me'; li.append(n, im, h, g, t); return li; }));
 }
 function pick(p) {
-  setTimeout(sync, 0); me = p; cfg.player = p.id; save(); best = bestOf(p); kart.paint(p.color, p.helmet, p.num, p.src); for (const id of ['whoImg', 'hudImg']) { $(id).src = p.src; $(id).style.borderColor = p.color; } $('whoName').textContent = p.name;
+  setTimeout(sync, 0); me = p; cfg.player = p.id; save(); store.set('char.' + acct.id, p.id); best = bestOf(acct); kart.paint(p.color, p.helmet, p.num, p.src); for (const id of ['whoImg', 'hudImg']) { $(id).src = p.src; $(id).style.borderColor = p.color; } $('whoName').textContent = acct.name;
   demo = false; state = 'menu'; spawn(); menuTexts(); ui();
 }
 let back = 'menu';
 document.addEventListener('click', e => {
   const b = e.target.closest('button'); if (!b) return; initAudio();
-  if (b.dataset.p) { choose(players[+b.dataset.p]); return; }
+  if (b.dataset.p) { pick(players[+b.dataset.p]); return; }
   if (b.dataset.k) { const k = b.dataset.k, v = b.dataset.v, num = typeof cfg[k] === 'number'; cfg[k] = num ? +v : v; save(); if (k === 'rev' || k === 'track') loadTrack(); ui(); return; }
-  const f = { go: () => start(false), demo: () => start(true), pauseB: () => { state = 'pause'; ui(); }, resume: () => { state = 'run'; ui(); }, again: () => { const d = demo; start(d); }, quit: () => { state = 'menu'; demo = false; spawn(); menuTexts(); ui(); }, toDb: () => { back = 'pause'; state = 'debrief'; ui(); }, lap: () => { back = 'run'; state = 'debrief'; ui(); }, dbClose: () => { state = back === 'run' ? 'run' : 'pause'; ui(); }, dbQuit: () => f.quit(), boardB: () => { state = 'board'; drawBoard(); ui(); sync(); }, bdClose: () => { state = 'menu'; ui(); }, lgBack: () => { state = 'players'; drawPlayers(); ui(); }, who: () => { state = 'players'; drawPlayers(); ui(); }, howB: () => { back = 'menu'; state = 'help'; ui(); }, hClose: () => { state = 'menu'; ui(); }, viewB: () => { const o = ['chase', 'helmet', 'top']; cfg.view = o[(o.indexOf(cfg.view) + 1) % 3]; save(); ui(); }, resetB: () => { spawn((hint - 6 + T.N) % T.N); toast('Remis en piste : le chrono repart à la ligne', 1800); } }; f[b.id]?.();
+  const f = { go: () => start(false), demo: () => start(true), pauseB: () => { state = 'pause'; ui(); }, resume: () => { state = 'run'; ui(); }, again: () => { const d = demo; start(d); }, quit: () => { state = 'menu'; demo = false; spawn(); menuTexts(); ui(); }, toDb: () => { back = 'pause'; state = 'debrief'; ui(); }, lap: () => { back = 'run'; state = 'debrief'; ui(); }, dbClose: () => { state = back === 'run' ? 'run' : 'pause'; ui(); }, dbQuit: () => f.quit(), boardB: () => { state = 'board'; drawBoard(); ui(); sync(); }, bdClose: () => { state = 'menu'; ui(); }, acctB: logout, who: () => { state = 'players'; drawPlayers(); ui(); }, howB: () => { back = 'menu'; state = 'help'; ui(); }, hClose: () => { state = 'menu'; ui(); }, viewB: () => { const o = ['chase', 'helmet', 'top']; cfg.view = o[(o.indexOf(cfg.view) + 1) % 3]; save(); ui(); }, resetB: () => { spawn((hint - 6 + T.N) % T.N); toast('Remis en piste : le chrono repart à la ligne', 1800); } }; f[b.id]?.();
 });
 
 // ---------- Commandes tactiles ----------
