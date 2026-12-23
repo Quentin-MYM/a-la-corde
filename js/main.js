@@ -37,7 +37,7 @@ function free(o) { o.traverse(m => { m.geometry?.dispose(); const a = m.material
 function loadTrack() {
   if (world) { free(world.root); free(lineMesh); }
   const D = TRACKS[cfg.track], off = D.off[cfg.rev]; T = P.buildTrack(D.raw, !!cfg.rev); L = P.profile(T, off); L.off = off;
-  corners = C.findCorners(T, L); ref = C.referenceLap(T, L); world = buildWorld(T, L, corners); lineMesh = buildLine(T, L); scene.add(world.root, lineMesh);
+  corners = C.findCorners(T, L); ref = C.referenceLap(T, L); world = buildWorld(T, L, corners); world.setAds(pubs); lineMesh = buildLine(T, L); scene.add(world.root, lineMesh);
   best = me ? bestOf(me) : null;
   mapPath = null; spawn(); menuTexts();
 }
@@ -173,10 +173,11 @@ function menuTexts() { $('mInfo').textContent = `${Math.round(T.L)} m, ${corners
 // ---------- Mot de passe et joueurs ----------
 // Noms et photos sont chiffrés : le bon mot de passe est celui qui les déchiffre.
 const bytes = s => Uint8Array.from(atob(s), c => c.charCodeAt(0));
+let pubs = [];
 async function unlock(pw) {
   const r = await fetch('players.json'); if (!r.ok) throw new Error('réseau'); const f = await r.json(), S = crypto.subtle, k = await S.deriveKey({ name: 'PBKDF2', hash: 'SHA-256', salt: bytes(f.s), iterations: f.n }, await S.importKey('raw', new TextEncoder().encode(pw), 'PBKDF2', false, ['deriveKey']), { name: 'AES-GCM', length: 256 }, false, ['decrypt']);
   let d; try { d = await S.decrypt({ name: 'AES-GCM', iv: bytes(f.i) }, k, bytes(f.d)); } catch { return false; }
-  players = JSON.parse(new TextDecoder().decode(d)); for (const p of players) p.src = 'data:image/jpeg;base64,' + p.img; return true;
+  const o = JSON.parse(new TextDecoder().decode(d)); players = o.players || o; pubs = (o.pubs || []).map(b => 'data:image/jpeg;base64,' + b); world.setAds(pubs); for (const p of players) p.src = 'data:image/jpeg;base64,' + p.img; return true;
 }
 async function enter(pw, auto) {
   const m = $('gMsg'), b = $('gGo'); pw = pw.trim().toLowerCase(); if (!pw) return; b.disabled = true; m.textContent = 'Vérification…';
@@ -285,7 +286,7 @@ function frame(now) {
   kart.updateMatrixWorld(); for (const k of [0, 1]) { const p = kart.rear(k ? 1 : -1); if (state === 'run' && surf.out < 0 && (car.lock || car.slide > .25) && Math.hypot(car.u, car.w) > 3) skids.mark(lastR[k], p); lastR[k].copy(p); }
   paint(); ghostPose(lapT); camera(dt); if (state === 'run' || state === 'pause') hud(); sound(); renderer.render(scene, cam);
 }
-window.__game = { get s() { return { state, lapT, lapNo, laps, v: car.u, i: loc.i, n: loc.n, out: surf.out, slide: car.slide, best: best?.time, ref: ref.time, corners, lastDebrief, calls: renderer.info.render, inp, dem, rot, VW, VH }; }, tick(n) { for (let q = 0; q < n; q++) tick(); }, bot(sc, n) { const o = L.v; const f = L.v.map(v => v * sc); for (let q = 0; q < n && state === 'run'; q++) { L.v = f; const a = P.autopilot(T, L, car, loc); L.v = o; Object.assign(inp, a); tick(); } Object.assign(inp, { steer: 0, thr: 0, brk: 0 }); } };
+window.__game = { get ads() { return world.ads.map(g => g.info); }, at(i) { Object.assign(car, C.placeKart(T, L, ((i % T.N) + T.N) % T.N)); }, get s() { return { state, lapT, lapNo, laps, v: car.u, i: loc.i, n: loc.n, out: surf.out, slide: car.slide, best: best?.time, ref: ref.time, corners, lastDebrief, calls: renderer.info.render, inp, dem, rot, VW, VH }; }, tick(n) { for (let q = 0; q < n; q++) tick(); }, bot(sc, n) { const o = L.v; const f = L.v.map(v => v * sc); for (let q = 0; q < n && state === 'run'; q++) { L.v = f; const a = P.autopilot(T, L, car, loc); L.v = o; Object.assign(inp, a); tick(); } Object.assign(inp, { steer: 0, thr: 0, brk: 0 }); } };
 addEventListener('resize', fit); addEventListener('orientationchange', () => setTimeout(fit, 250));
 loadTrack(); fit(); ui(); $('load').remove(); requestAnimationFrame(frame); { const p = store.get('pass', ''); if (p) enter(p, true); }
 const standalone = navigator.standalone || matchMedia('(display-mode: standalone)').matches || matchMedia('(display-mode: fullscreen)').matches; let framed = true; try { framed = window.top !== window; } catch { } if (touchDev && !standalone && !framed) $('a2hs').hidden = false;

@@ -120,7 +120,24 @@ export function buildWorld(T, line, corners) {
   const marks = new THREE.Group(), cone = new THREE.ConeGeometry(.2, .62, 10), base = new THREE.BoxGeometry(.46, .05, .46), put = (i, n, c) => { i = (i + N) % N; const g = new THREE.Group(), a = new THREE.Mesh(cone, lam(c)), b = new THREE.Mesh(base, lam(c)); a.position.y = .33; g.add(a, b); g.position.set(T.x[i] + T.nx[i] * n, T.z[i] + .03, -(T.y[i] + T.ny[i] * n)); marks.add(g); };
   for (const c of corners) { const s = c.dir > 0 ? 1 : -1, I = s > 0 ? T.wl : T.wr, O = s > 0 ? T.wr : T.wl; put(c.a, s * (I[c.a] + .3), 0xffd21a); put(c.turn, -s * (O[c.turn] + .35), 0x1f6fe0); }
   root.add(marks);
-  return { root, marks };
+// --- panneaux publicitaires : au bout des lignes droites, face au pilote qui arrive ---
+  const kap = i => { const j = (i + 1) % N; return (T.tx[i] * T.ty[j] - T.ty[i] * T.tx[j]) / T.ds; }, runs = [];
+  { let s0 = -1; for (let q = 0; q < 2 * N; q++) { const i = q % N, st = Math.abs(kap(i)) < .03; if (st && s0 < 0) s0 = q; if (!st && s0 >= 0) { if (s0 < N && q - s0 > 18 / T.ds) runs.push({ e: i, len: (q - s0) * T.ds }); s0 = -1; } } }
+  runs.sort((a, b) => b.len - a.len);
+  const clear = (x, y) => { let m = 99; for (let i = 0; i < N; i++) { const dx = x - T.x[i], dy = y - T.y[i], n = dx * T.nx[i] + dy * T.ny[i], d = Math.hypot(dx, dy) - (n > 0 ? T.wl[i] + T.ml[i] : T.wr[i] + T.mr[i]); if (d < m) m = d; } return m; };
+  const ads = [], pm = lam(0x2a2c31), dk = lam(0x17181b);
+  for (const r of runs.slice(0, 3)) {
+    const e = r.e, tx = T.tx[e], ty = T.ty[e]; let P = null;
+    for (let d = 5; d < 45 && !P; d += 1) { const x = T.x[e] + tx * d, y = T.y[e] + ty * d; if (Math.min(clear(x, y), clear(x - ty * 4, y + tx * 4), clear(x + ty * 4, y - tx * 4)) > .8) P = [x, y, d]; }
+    if (!P) continue;
+    const g = new THREE.Group(), face = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), new THREE.MeshBasicMaterial({ color: 0x2a2c31 })), back = new THREE.Mesh(new THREE.BoxGeometry(1, 1, .14), dk), legs = [-1, 1].map(() => new THREE.Mesh(new THREE.BoxGeometry(.16, 1, .16), pm));
+    g.add(back, face, ...legs); g.position.set(P[0], ground(P[0], P[1]), -P[1]); g.rotation.y = Math.atan2(-tx, ty); root.add(g);
+    g.size = (w, h) => { const y0 = 2; face.scale.set(w, h, 1); face.position.set(0, y0 + h / 2, .08); back.scale.set(w + .3, h + .3, 1); back.position.set(0, y0 + h / 2, 0); legs.forEach((l, k) => { l.scale.y = y0 + .2; l.scale.x = l.scale.z = 1.6; l.position.set((k ? 1 : -1) * w * .32, (y0 + .2) / 2 - .2, -.02); }); };
+    g.size(9, 6); g.face = face; g.info = { e, len: Math.round(r.len), d: P[2] }; ads.push(g);
+  }
+  // la plus longue ligne droite reçoit la dernière image, les autres suivent dans l'ordre
+  const setAds = srcs => { if (!srcs || !srcs.length) return; ads.forEach((g, k) => { const src = srcs[(srcs.length - 1 + k) % srcs.length], im = new Image(); im.onload = () => { const t = new THREE.Texture(im); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 4; t.needsUpdate = true; g.face.material.map = t; g.face.material.color.set(0xffffff); g.face.material.needsUpdate = true; const a = im.width / im.height; a > 1 ? g.size(11, 11 / a) : g.size(10.5 * a, 10.5); }; im.src = src; }); };
+  return { root, marks, setAds, ads };
 }
 
 // Kart de location type Sodi SR4 : protection périphérique, pontons, carénage avant,
