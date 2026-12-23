@@ -91,10 +91,10 @@ const FIELDS = ['t', 'v', 'n', 'thr', 'brk', 'st'];
 // Le passage d'un tour dans une section : de quoi le rejouer et le comparer (le temps repart de zéro)
 export function slice(r, s, N) { const len = s.b - s.a, t0 = tAt(r, s.a, N), o = { time: secTime(r, s, N) }; for (const f of FIELDS) { const a = o[f] = new Float32Array(len); for (let q = 0; q < len; q++) a[q] = r[f][s.a + q] - (f === 't' ? t0 : 0); } return o; }
 // Tour cible : pour chaque section, le passage le plus rapide connu, calcul idéal ou meilleur joueur (ex[k] = { time, sl, name, me } ou rien)
-export function target(T, secs, ref, ex) {
+export function target(T, secs, ref, ex, force) {
   const { N } = T, g = newRec(N); g.who = []; g.sec = []; let t0 = 0;
   secs.forEach((s, k) => {
-    const e = ex[k], rt = secTime(ref, s, N), use = !!e && e.time < rt - .0005, r0 = tAt(ref, s.a, N);
+    const e = ex[k], rt = secTime(ref, s, N), use = !!e && (force || e.time < rt - .0005), r0 = tAt(ref, s.a, N);
     for (let i = s.a; i < s.b; i++) { const q = i - s.a; for (const f of FIELDS) g[f][i] = use ? e.sl[f][q] : ref[f][i]; g.t[i] = t0 + (use ? e.sl.t[q] : ref.t[i] - r0); }
     g.who[k] = use ? e : null; g.sec[k] = use ? e.time : rt; t0 += g.sec[k];
   });
@@ -102,7 +102,10 @@ export function target(T, secs, ref, ex) {
 }
 
 // Un tour comparé à la référence (tour idéal ou tour cible), virage par virage
-export function debrief(T, L, corners, rec, ref, secs) {
+// o.irl : tour mesuré sur le vrai circuit. La position en travers de la piste et le volant ne sont pas connus assez finement,
+// les conseils se limitent donc au frein, aux gaz et à la vitesse, avec des seuils plus larges.
+export function debrief(T, L, corners, rec, ref, secs, o = {}) {
+  const irl = !!o.irl;
   const { N } = T, dt = (r, a, b) => { const x = r.t[b] - r.t[a]; return b >= a ? x : x + r.time; }, gap = (a, b) => ((b - a) % N + N + N / 2) % N - N / 2;
   return corners.map(c => {
     const w = secs && ref.who ? ref.who[secs.findIndex(s => s.cs.includes(c))] : null, q = w ? (w.me ? 'sur ton meilleur passage' : w.name) : '';
@@ -115,20 +118,21 @@ export function debrief(T, L, corners, rec, ref, secs) {
     const x = (c.a + 14) % N, exit = c.dir * (rec.n[x] - ref.n[x]);
     let off = 0, offR = 0, bt = 0; zone(i => { off = Math.max(off, rec.n[i] - T.wl[i], -rec.n[i] - T.wr[i]); offR = Math.max(offR, ref.n[i] - T.wl[i], -ref.n[i] - T.wr[i]); if (rec.brk[i] > .35 && Math.abs(rec.st[i]) > .45) bt++; });
     const tips = []; // [importance, type, mesure]
-    if (off > .5 && off > offR + .5) tips.push([9, 'off', off]); // sortir de la piste n'est un défaut que si le plus rapide, lui, y reste
-    if (bt > 3) tips.push([2.6 + bt * .12, 'brakeTurn', bt * T.ds]);
-    if (pb >= 0 && rb < 0) tips.push([3 + rec.brk[pb], 'noBrake', 1]);
-    if (pb >= 0 && rb >= 0) { const g = gap(rb, pb) * T.ds; if (g < -4) tips.push([2 - g * .25, 'early', -g]); if (g > 3 && rec.v[rb] > ref.v[rb] - .6) tips.push([2 + g * .4, 'late', g]); }
-    if (rb >= 0) { let n = 0; for (let q = 1; q <= 40; q++) { const i = (rb - q + N) % N; if (ref.thr[i] < .8) break; if (rec.thr[i] < .3 && rec.brk[i] < .2) n++; } if (n * T.ds > 6) tips.push([2.2 + n * .1, 'coast', n * T.ds]); }
+    if (!irl && off > .5 && off > offR + .5) tips.push([9, 'off', off]); // sortir de la piste n'est un défaut que si le plus rapide, lui, y reste
+    if (!irl && bt > 3) tips.push([2.6 + bt * .12, 'brakeTurn', bt * T.ds]);
+    let hard = 0; if (irl) zone(i => { if (toA(i) && rec.brk[i] > .3) hard++; }); // sur le vrai circuit, un freinage n'est retenu que s'il est net
+    if (pb >= 0 && rb < 0 && (!irl || hard >= 4)) tips.push([3 + rec.brk[pb], 'noBrake', 1]);
+    if (pb >= 0 && rb >= 0) { const g = gap(rb, pb) * T.ds; if (g < (irl ? -6 : -4)) tips.push([2 - g * .25, 'early', -g]); if (g > (irl ? 6 : 3) && rec.v[rb] > ref.v[rb] - .6) tips.push([2 + g * .4, 'late', g]); }
+    if (rb >= 0) { let n = 0; for (let q = 1; q <= 40; q++) { const i = (rb - q + N) % N; if (ref.thr[i] < .8) break; if (rec.thr[i] < .3 && rec.brk[i] < .2) n++; } if (n * T.ds > (irl ? 11 : 6)) tips.push([2.2 + n * .1, 'coast', n * T.ds]); }
     if (pb < 0 && rb >= 0 && dv > .3) tips.push([3, 'needBrake', 1]);
-    if (turnIn > .9) tips.push([1.5 + turnIn, 'turnIn', turnIn]);
-    if (miss > .7) tips.push([1.8 + miss * 1.2, 'miss', miss]);
-    if (dv < -.7) tips.push([1.5 - dv, 'slow', -dv]);
-    const gg = gap(rg, pg) * T.ds; if (gg > 4) tips.push([1.6 + gg * .15, 'gasLate', gg]);
-    if (exit > 1.1) tips.push([1.2 + exit * .6, 'exit', exit]);
+    if (!irl && turnIn > .9) tips.push([1.5 + turnIn, 'turnIn', turnIn]);
+    if (!irl && miss > .7) tips.push([1.8 + miss * 1.2, 'miss', miss]);
+    if (dv < (irl ? -1.1 : -.7)) tips.push([1.5 - dv, 'slow', -dv]);
+    const gg = gap(rg, pg) * T.ds; if (gg > (irl ? 8 : 4)) tips.push([1.6 + gg * .15, 'gasLate', gg]);
+    if (!irl && exit > 1.1) tips.push([1.2 + exit * .6, 'exit', exit]);
     let gas = 0, wob = 0, wobR = 0, p = -1; zone(i => { if (ref.thr[i] > .8 && rec.thr[i] < .75) gas++; if (p >= 0) { wob += Math.abs(rec.st[i] - rec.st[p]); wobR += Math.abs(ref.st[i] - ref.st[p]); } p = i; });
-    if (gas > 5) tips.push([1.4 + gas * .06, 'partGas', gas * T.ds]);
-    if (wob > wobR * 1.7 + 1) tips.push([1.7, 'wobble', 1]);
+    if (gas > (irl ? 14 : 5)) tips.push([1.4 + gas * .06, 'partGas', gas * T.ds]);
+    if (!irl && wob > wobR * 1.7 + 1) tips.push([1.7, 'wobble', 1]);
     tips.sort((a, b) => b[0] - a[0]);
     const todo = tips.length ? TIP[tips[0][1]](tips[0][2], q) : 'Un peu lent sur toute la portion : garde plus de vitesse à l\'entrée.', tip = lost < .06 ? 'Très bien, rien à changer.' : todo;
     return { c, lost, tip, todo, q, tips, vmin: kmh(rec.v[pm]), vref: kmh(ref.v[rm]), time: dt(rec, c.start, c.end), pb, rb };
@@ -136,8 +140,8 @@ export function debrief(T, L, corners, rec, ref, secs) {
 }
 // Le coach : plusieurs tours d'affilée, section par section. Ce qui compte est le temps de la section face au plus rapide connu ;
 // les conseils viennent ensuite des virages qu'elle contient, en commençant par celui qui coûte le plus.
-export function coach(T, L, corners, secs, recs, tgt) {
-  const { N } = T, per = recs.map(r => debrief(T, L, corners, r, tgt, secs)), n = recs.length, many = n > 1, mean = a => a.reduce((s, x) => s + x, 0) / a.length;
+export function coach(T, L, corners, secs, recs, tgt, o) {
+  const { N } = T, per = recs.map(r => debrief(T, L, corners, r, tgt, secs, o)), n = recs.length, many = n > 1, mean = a => a.reduce((s, x) => s + x, 0) / a.length;
   const cr = corners.map((c, k) => {
     const d = per.map(p => p[k]), by = {};
     for (const x of d) for (const [score, key, val] of x.tips) { const b = by[key] ||= { key, n: 0, score: 0, val: 0 }; b.n++; b.score += score; b.val += val; }

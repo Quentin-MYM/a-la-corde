@@ -4,6 +4,7 @@ import { TRACKS } from './tracks.js';
 import { ONLINE } from './config.js';
 import { THREE, buildWorld, buildKart, buildLine, buildSkids } from './world.js';
 import { DECOR, applyDecor } from './decor.js';
+import * as I from './irl.js';
 
 const $ = id => document.getElementById(id), clamp = (x, a, b) => x < a ? a : x > b ? b : x, DT = 1 / 240;
 const COL = [[.13, .86, .32], [1, .58, .04], [1, .13, .1]], GREY = [.55, .56, .6];
@@ -24,7 +25,7 @@ scene.background = new THREE.Color(0xa9cbe6); scene.fog = new THREE.Fog(0xb9d3e6
   const tx = new THREE.CanvasTexture(c); tx.colorSpace = THREE.SRGBColorSpace; es.add(new THREE.Mesh(new THREE.SphereGeometry(10, 16, 12), new THREE.MeshBasicMaterial({ map: tx, side: THREE.BackSide }))); const sunB = new THREE.Mesh(new THREE.SphereGeometry(1.2, 8, 6), new THREE.MeshBasicMaterial({ color: 0xffffff })); sunB.position.set(3, 6.4, 7); es.add(sunB);
   const pm = new THREE.PMREMGenerator(renderer); scene.environment = pm.fromScene(es, .03).texture; scene.environmentIntensity = 1; pm.dispose(); }
 scene.add(new THREE.HemisphereLight(0xdcecff, 0x7a8250, 2.1)); const sun = new THREE.DirectionalLight(0xfff0d0, 2.2); sun.position.set(35, 71, 77); scene.add(sun);
-const wantRot = () => touchDev && innerHeight > innerWidth && state !== 'gate' && state !== 'login';
+const wantRot = () => touchDev && innerHeight > innerWidth && state !== 'gate' && state !== 'login' && state !== 'irlrec';
 function fit() {
   const w = innerWidth, h = innerHeight; rot = wantRot(); app.classList.toggle('rot', rot);
   VW = rot ? h : w; VH = rot ? w : h; app.style.width = VW + 'px'; app.style.height = VH + 'px';
@@ -192,13 +193,14 @@ let cardT = 0; function lapCard(q, w) {
 
 // ---------- Coach : tes derniers tours, section par section, face au plus rapide de chaque section ----------
 function drawDebrief() {
-  const all = hist.length, n = Math.min(span || all, all), recs = hist.slice(-n), li = $('dbList'), N = T.N;
+  const X = dbx(), { tgt, mine, exs } = X, all = X.recs.length, n = Math.min(span || all, all), recs = X.recs.slice(-n), li = $('dbList'), N = T.N;
+  document.querySelectorAll('#dbRef button').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.r === irlRef)));
   document.querySelectorAll('#dbSpan button').forEach(b => { const v = +b.dataset.n; b.setAttribute('aria-pressed', String(v === span)); b.disabled = v > 1 && all < 2; });
   const [g, w, h] = canvas($('dbMap')); $('dbZoom').hidden = zoomC == null; $('dbKey').hidden = zoomC != null || !n; $('dbKeyZ').hidden = zoomC == null;
   if (!n) { $('dbTitle').textContent = 'Coach'; $('dbSub').textContent = 'Boucle un tour complet : le coach chronomètre chaque section, te dit où tu perds du temps et quoi changer.'; li.replaceChildren(); return; }
-  const R = C.coach(T, L, corners, secs, recs, tgt), many = n > 1, refName = k => { const q = tgt.who[k]; return q ? (q.me ? 'toi' : q.name) : 'tour idéal'; };
-  $('dbTitle').textContent = many ? `${n} derniers tours` : fmt(recs[0].time) + ' s';
-  $('dbSub').textContent = (many ? `Moyenne ${fmt(R.mean)} s, meilleur ${fmt(R.best)} s. ` : '') + `Tes meilleures sections bout à bout : ${fmt(mine.every(Boolean) ? mine.reduce((s, e) => s + e.time, 0) : R.ideal)} s. Référence, le plus rapide de chaque section : ${fmt(tgt.time)} s.`;
+  const R = C.coach(T, L, corners, secs, recs, tgt, X.o), many = n > 1, refName = k => { const q = tgt.who[k]; return q ? (q.me ? 'toi' : q.name) : 'tour idéal'; };
+  $('dbTitle').textContent = X.irl && many ? `Tes ${n} tours` : many ? `${n} derniers tours` : fmt(recs[0].time) + ' s';
+  $('dbSub').textContent = (X.irl ? 'Sur le vrai circuit. ' : '') + (many ? `Moyenne ${fmt(R.mean)} s, meilleur ${fmt(R.best)} s. ` : '') + `Tes meilleures sections bout à bout : ${fmt(mine.every(Boolean) ? mine.reduce((s, e) => s + e.time, 0) : R.ideal)} s.` + (!X.irl ? ` Référence, le plus rapide de chaque section : ${fmt(tgt.time)} s.` : irlRef === 'ideal' ? ` Tour idéal du jeu : ${fmt(ref.time)} s.` : '');
   const rank = R.rows.slice().sort((a, b) => b.lost - a.lost), tone = r => { const i = rank.indexOf(r); return r.lost < .06 ? '#12803a' : i === 0 ? '#d6281f' : i < 3 ? '#e07a10' : '#17181c'; };
   // carte : tout le circuit, ou une section en gros plan
   let f = mapXY(w, h, 22);
@@ -233,10 +235,10 @@ function drawDebrief() {
 // ---------- Menus ----------
 function ui() {
   if (wantRot() !== rot) fit();
-  app.dataset.s = state; app.classList.toggle('demo', demo); for (const [id, s] of [['gate', 'gate'], ['players', 'players'], ['login', 'login'], ['board', 'board'], ['menu', 'menu'], ['debrief', 'debrief'], ['help', 'help']]) $(id).hidden = state !== s; $('pause').hidden = state !== 'pause' && state !== 'prefs'; $('hud').hidden = state !== 'run' && state !== 'pause';
+  app.dataset.s = state; app.classList.toggle('demo', demo); for (const [id, s] of [['gate', 'gate'], ['players', 'players'], ['login', 'login'], ['board', 'board'], ['menu', 'menu'], ['debrief', 'debrief'], ['help', 'help'], ['irl', 'irl'], ['irlRec', 'irlrec']]) $(id).hidden = state !== s; $('dbRef').hidden = back !== 'irl'; $('dbSpan').hidden = back === 'irl'; $('dbClose').textContent = back === 'irl' ? 'Retour' : 'Rouler'; $('pause').hidden = state !== 'pause' && state !== 'prefs'; $('hud').hidden = state !== 'run' && state !== 'pause';
   app.classList.toggle('tilt', !!+cfg.tilt); app.classList.toggle('auto', !!+cfg.auto); $('setMsg').textContent = '';
   $('fsHelp').hidden = true; $('lap').classList.remove('on'); if (state !== 'run') { $('toast').classList.remove('on'); inp.steer = inp.thr = inp.brk = 0; touches.clear(); $('knob').style.transform = ''; $('sec').className = ''; for (const id of ['pg', 'pb', 'pl']) $(id).classList.remove('on'); }
-  $('toDb').disabled = !hist.length; kart.cockpit(cfg.view === 'helmet' && state !== 'menu'); document.querySelectorAll('[data-k]').forEach(b => b.setAttribute('aria-pressed', String(cfg[b.dataset.k]) === b.dataset.v)); if (state === 'debrief') drawDebrief(); if (engine) engine.master.gain.setTargetAtTime(state === 'run' && +cfg.sound ? .5 : 0, engine.ctx.currentTime, .05);
+  $('toDb').disabled = !hist.length; kart.cockpit(cfg.view === 'helmet' && state !== 'menu'); document.querySelectorAll('[data-k]').forEach(b => b.setAttribute('aria-pressed', String(cfg[b.dataset.k]) === b.dataset.v)); if (state === 'debrief') drawDebrief(); if (state === 'irl') drawIrl(); if (engine) engine.master.gain.setTargetAtTime(state === 'run' && +cfg.sound ? .5 : 0, engine.ctx.currentTime, .05);
 }
 function menuTexts() { $('mInfo').textContent = `${Math.round(T.L)} m, ${corners.length} virages, un pont. Tour idéal ${fmt(ref.time)} s.`; $('mBest').textContent = (best ? `Toi : ${fmt(best.time)} s. ` : 'Pas encore de temps. ') + (me && trackBest() ? `Piste : ${fmt(trackBest().time)} s (${trackBest().p.name}).` : ''); }
 
@@ -339,8 +341,10 @@ document.addEventListener('click', e => {
   const b = e.target.closest('button'); if (!b) return; initAudio();
   if (b.dataset.p) { pick(players[+b.dataset.p]); return; }
   if (b.dataset.n) { span = +b.dataset.n; drawDebrief(); return; }
+  if (b.dataset.r) { irlRef = b.dataset.r; if (irlV) irlV.ctx = irlCtx(); drawDebrief(); return; }
+  if (b.dataset.irl) { const e = irlList().find(x => String(x.id) === b.dataset.irl); if (e) irlOpen(e); return; }
   if (b.dataset.k) { const k = b.dataset.k, v = b.dataset.v, num = typeof cfg[k] === 'number'; cfg[k] = num ? +v : v; save(); if (k === 'rev' || k === 'track') loadTrack(); ui(); if (k === 'tilt' && cfg.tilt) tiltAsk(); return; }
-  const f = { go: () => start(false), demo: () => start(true), pauseB: () => { state = 'pause'; ui(); }, resume: () => { state = 'run'; ui(); tiltGo(); }, setB: () => { state = 'prefs'; ui(); }, setClose: () => { state = 'menu'; ui(); }, again: () => { const d = demo; start(d); }, quit: () => { state = 'menu'; demo = false; spawn(); menuTexts(); ui(); }, toDb: () => { back = 'pause'; zoomC = null; state = 'debrief'; ui(); }, coachB: () => { back = 'menu'; zoomC = null; state = 'debrief'; ui(); }, dbZoom: () => { zoomC = null; drawDebrief(); }, fsB: fullscreen, fsB2: fullscreen, fsClose: () => { $('fsHelp').hidden = true; }, lap: () => { back = 'run'; zoomC = null; span = 1; state = 'debrief'; ui(); }, dbClose: () => { if (back === 'menu') start(false); else { state = back === 'run' ? 'run' : 'pause'; ui(); } }, dbQuit: () => f.quit(), boardB: () => { state = 'board'; drawBoard(); ui(); sync(); }, bdClose: () => { state = 'menu'; ui(); }, acctB: logout, who: () => { state = 'players'; drawPlayers(); ui(); }, howB: () => { back = 'menu'; state = 'help'; ui(); }, hClose: () => { state = 'menu'; ui(); }, introB: () => { introPrime(); intro(); }, viewB: () => { const o = ['chase', 'helmet', 'top']; cfg.view = o[(o.indexOf(cfg.view) + 1) % 3]; save(); ui(); }, resetB: () => { spawn((hint - 6 + T.N) % T.N); toast('Remis en piste : le chrono repart à la ligne', 1800); } }; f[b.id]?.();
+  const f = { go: () => start(false), demo: () => start(true), pauseB: () => { state = 'pause'; ui(); }, resume: () => { state = 'run'; ui(); tiltGo(); }, setB: () => { state = 'prefs'; ui(); }, setClose: () => { state = 'menu'; ui(); }, again: () => { const d = demo; start(d); }, quit: () => { state = 'menu'; demo = false; spawn(); menuTexts(); ui(); }, toDb: () => { back = 'pause'; zoomC = null; state = 'debrief'; ui(); }, coachB: () => { back = 'menu'; zoomC = null; state = 'debrief'; ui(); }, dbZoom: () => { zoomC = null; drawDebrief(); }, fsB: fullscreen, fsB2: fullscreen, fsClose: () => { $('fsHelp').hidden = true; }, lap: () => { back = 'run'; zoomC = null; span = 1; state = 'debrief'; ui(); }, dbClose: () => { if (back === 'irl') { span = spanG; state = 'irl'; ui(); } else if (back === 'menu') start(false); else { state = back === 'run' ? 'run' : 'pause'; ui(); } }, irlB: () => { irlV = null; $('irlMsg').textContent = ''; state = 'irl'; ui(); }, irlClose: () => { if (irlV) irlV = null; else state = 'menu'; ui(); }, irlGo: irlStart, irlTry, irlCoach: () => { spanG = span; span = 0; back = 'irl'; zoomC = null; state = 'debrief'; ui(); }, irlExp: irlExport, irlExp2: irlExport, irlRecov: irlRecover, irlDel: () => { const d = $('irlDel'); if (d.textContent === 'Supprimer') { d.textContent = 'Confirmer la suppression'; return; } store.set(irlKey(), { v: 1, list: irlList().filter(x => x.id !== irlV.e.id) }); irlV = null; ui(); }, dbQuit: () => f.quit(), boardB: () => { state = 'board'; drawBoard(); ui(); sync(); }, bdClose: () => { state = 'menu'; ui(); }, acctB: logout, who: () => { state = 'players'; drawPlayers(); ui(); }, howB: () => { back = 'menu'; state = 'help'; ui(); }, hClose: () => { state = 'menu'; ui(); }, introB: () => { introPrime(); intro(); }, viewB: () => { const o = ['chase', 'helmet', 'top']; cfg.view = o[(o.indexOf(cfg.view) + 1) % 3]; save(); ui(); }, resetB: () => { spawn((hint - 6 + T.N) % T.N); toast('Remis en piste : le chrono repart à la ligne', 1800); } }; f[b.id]?.();
 });
 
 // ---------- Commandes tactiles ----------
@@ -404,6 +408,92 @@ function sound() { if (!engine || state !== 'run') return; const t = engine.ctx.
 function blip(f, d, g, type = 'sine', w = 0) { if (!engine || !+cfg.sound) return; const c = engine.ctx, o = c.createOscillator(), a = c.createGain(), t = c.currentTime + w; o.type = type; o.frequency.setValueAtTime(f, t); a.gain.setValueAtTime(g, t); a.gain.exponentialRampToValueAtTime(.001, t + d); o.connect(a); a.connect(c.destination); o.start(t); o.stop(t + d); }
 let lastThump = 0; function thump(v) { const n = performance.now(); if (n - lastThump < 200 || state !== 'run') return; lastThump = n; blip(70, .22, clamp(v * .08, .05, .4), 'triangle'); } const beep = pr => { blip(660, .12, .12); if (pr) { blip(880, .14, .12, 'sine', .12); blip(1320, .3, .12, 'sine', .24); } };
 
+// ---------- Mode IRL : une session sur le vrai circuit, téléphone en poche ----------
+// Pendant la session, l'écran ne fait qu'enregistrer (GPS, accéléromètre) et se protège des appuis. L'analyse se fait à la fin, dans irl.js.
+let irlS = null, irlV = null, irlRef = 'me', irlRaw = null, spanG = 5;
+const geoOf = () => I.GEO[TRACKS[cfg.track].name], irlKey = () => `irl.${acct.id}.${cfg.track}`, irlList = () => { const h = store.get(irlKey(), null); return h && h.v === 1 && Array.isArray(h.list) ? h.list : []; };
+const p2 = x => String(x).padStart(2, '0'), dateFr = t => { const d = new Date(t); return `${p2(d.getDate())}/${p2(d.getMonth() + 1)} à ${d.getHours()} h ${p2(d.getMinutes())}`; }, durFr = s => s < 90 ? Math.round(s) + ' s' : Math.round(s / 60) + ' min', num1 = x => x.toFixed(1).replace('.', ',');
+// ce que le coach compare : les tours de la session, face à mes meilleurs passages de la session ou au tour idéal du jeu
+function irlCtx() {
+  const laps = irlV.laps, N = T.N, mineI = secs.map(s => { let o = null; for (const r of laps) { const t = C.secTime(r, s, N); if (t > .5 && (!o || t < o.time)) o = C.slice(r, s, N); } return o; }), bestLap = laps.slice().sort((a, b) => a.time - b.time)[0];
+  const tg = irlRef === 'ideal' ? C.target(T, secs, ref, []) : C.target(T, secs, bestLap, mineI.map(e => e && { time: e.time, sl: e, name: 'toi', id: acct.id, me: true }), true);
+  return { recs: laps, tgt: tg, mine: mineI, exs: [], o: { irl: true }, irl: true };
+}
+const dbx = () => back === 'irl' && irlV ? irlV.ctx : { recs: hist, tgt, mine, exs };
+function irlOpen(e) { const all = e.laps.map(l => { const r = unpack(l.d, l.time); if (r) { r.no = l.no; r.slow = !!l.slow; } return r; }).filter(Boolean); irlV = { e, all, laps: all.filter(r => !r.slow) }; if (!irlV.laps.length) { irlV = null; return; } irlV.ctx = irlCtx(); state = 'irl'; ui(); }
+// fin de session : on refait les tours, on garde la session (les 4 dernières) et on montre le résultat
+function irlDone(raw, sim) {
+  const R = I.analyse(T, L, raw, geoOf()), km = R.km || 0;
+  if (!sim) { irlRaw = raw; try { const j = I.toJSON(raw); store.set('irl.raw', j.imu.length < 14e5 ? j : { ...j, imu: '', ni: 0 }); store.set('irl.rawId', raw.t0); } catch { } store.set('irl.fail', R.ok ? 0 : 1); }
+  if (!R.ok) { irlV = null; state = 'irl'; ui(); $('irlMsg').textContent = { short: `Session trop courte pour être analysée : ${R.fixes} position${R.fixes > 1 ? 's' : ''} reçue${R.fixes > 1 ? 's' : ''} en ${durFr(R.dur || 0)}.`, far: `Tu étais à ${km < 10 ? num1(km) : Math.round(km)} km du circuit : il n'y a rien à comparer.`, nofit: 'La trace GPS ne colle pas au circuit : positions trop imprécises cette fois.', nolap: 'Aucun tour complet n\'a été bouclé pendant la session.' }[R.why] || 'Analyse impossible.'; return; }
+  const laps = R.all.slice(); if (laps.length > 30) { const keep = new Set(laps.slice().sort((a, b) => a.time - b.time).slice(0, 30)); for (let k = laps.length - 1; k >= 0; k--) if (!keep.has(laps[k])) laps.splice(k, 1); }
+  const e = { id: raw.t0, dur: Math.round(R.dur), sim: sim ? 1 : 0, q: { acc: isFinite(R.acc) ? +R.acc.toFixed(1) : -1, hz: +R.hz.toFixed(2), imu: R.imu.ok ? +R.imu.r2.toFixed(2) : R.imu.n ? 0 : -1, shift: +R.fit.shift.toFixed(1), rms: +R.fit.rms.toFixed(2), vmax: +R.vmax.toFixed(1), gl: +R.gLat.toFixed(2), gb: +R.gBrk.toFixed(2) }, laps: laps.map(r => ({ no: r.no, time: +r.time.toFixed(3), slow: r.slow ? 1 : 0, d: pack(r) })) };
+  store.set(irlKey(), { v: 1, list: [...irlList().filter(x => x.id !== e.id), e].slice(-4) }); irlOpen(e);
+}
+function drawIrl() {
+  const home = !irlV, el = (t, s, c) => { const e = document.createElement(t); if (s != null) e.textContent = s; if (c) e.className = c; return e; }; $('irlHome').hidden = !home; $('irlRes').hidden = home; $('irlClose').textContent = home ? 'Fermer' : 'Retour';
+  if (home) {
+    $('irlSub').textContent = geoOf() ? 'Sur le vrai circuit, le téléphone dans la poche : il enregistre ta position et tes mouvements, puis le coach analyse tes tours, section par section.' : 'Ce circuit n\'est pas encore calé sur le terrain.'; $('irlGo').disabled = $('irlTry').disabled = !geoOf();
+    const lv = store.get('irl.live', null); $('irlRecov').hidden = !(lv && lv.acct === acct.id && lv.track === cfg.track && lv.gps?.length > 30); $('irlExp2').hidden = !(store.get('irl.fail', 0) && (irlRaw || store.get('irl.rawId', 0)));
+    const list = irlList().slice().reverse(); $('irlListT').hidden = !list.length;
+    $('irlList').replaceChildren(...list.map(e => { const li = el('li'), b = el('button'), ok = e.laps.filter(l => !l.slow); b.dataset.irl = e.id; b.append(el('b', (e.sim ? 'Essai simulé du ' : 'Session du ') + dateFr(e.id)), el('span', `${ok.length} tour${ok.length > 1 ? 's' : ''} · meilleur ${fmt(Math.min(...ok.map(l => l.time)))} s`), el('i', '›')); li.append(b); return li; }));
+    return;
+  }
+  const { e, all, laps } = irlV, N = T.N, q = e.q, bestLap = laps.slice().sort((a, b) => a.time - b.time)[0], tb = secs.map(s => Math.min(...laps.map(r => C.secTime(r, s, N)))), sum = tb.reduce((a, b) => a + b, 0), pl = laps.length > 1 ? 's' : '';
+  $('irlSub').textContent = `${e.sim ? 'Essai simulé' : 'Session'} du ${dateFr(e.id)} · ${durFr(e.dur)} · ${laps.length} tour${pl} chronométré${pl}`;
+  $('irlSum').textContent = `Meilleur tour ${fmt(bestLap.time)} s (tour ${bestLap.no}). Tes meilleures sections bout à bout : ${fmt(sum)} s. Tour idéal du jeu : ${fmt(ref.time)} s. Pointe à ${Math.round(q.vmax * 3.6)} km/h, ${num1(q.gl)} g en virage, ${num1(q.gb)} g au freinage.`;
+  const row = (cells, cls) => { const tr = el('tr', null, cls); tr.append(...cells); return tr; }, head = el('thead'), body = el('tbody'), foot = el('tfoot');
+  head.append(row([el('th', 'Tour'), el('th', 'Temps'), ...secs.map((s, k) => el('th', 'S' + (k + 1)))]));
+  for (const r of all) body.append(row([el('td', r.no + (r.slow ? ' (lent)' : '')), el('td', fmt(r.time), r === bestLap ? 'b' : ''), ...secs.map((s, k) => { const x = C.secTime(r, s, N); return el('td', fmt(x), !r.slow && x <= tb[k] + .0005 ? 'b' : ''); })], r.slow ? 'slow' : ''));
+  foot.append(row([el('td', 'Meilleur'), el('td', fmt(sum)), ...tb.map(x => el('td', fmt(x)))]), row([el('td', 'Jeu'), el('td', fmt(ref.time)), ...secs.map(s => el('td', fmt(C.secTime(ref, s, N))))]));
+  $('irlTab').replaceChildren(head, body, foot);
+  $('irlNote').textContent = (e.sim ? 'Session simulée pour te montrer le résultat : ce ne sont pas tes tours. ' : '') + `GPS à ${q.acc >= 0 ? '±' + Math.round(q.acc) + ' m' : 'précision inconnue'}, ${num1(q.hz)} position${q.hz >= 1.5 ? 's' : ''} par seconde, trace recalée de ${num1(q.shift)} m sur la piste. ` + (q.imu > 0 ? 'Accéléromètre utilisé pour situer les freinages et les reprises de gaz.' : q.imu === 0 ? 'Accéléromètre inexploitable cette fois : freinages et gaz estimés au GPS seul, moins précis.' : 'Sans accéléromètre : freinages et gaz estimés au GPS seul, moins précis.') + ' Les temps sont justes à un ou deux dixièmes, les positions à 2 m près.';
+  $('irlExp').hidden = !!e.sim || !((irlRaw && irlRaw.t0 === e.id) || store.get('irl.rawId', 0) === e.id); $('irlDel').textContent = 'Supprimer';
+}
+// l'écran doit rester allumé : dès qu'il se verrouille, le navigateur coupe le GPS
+const irlWake = async () => { const S = irlS; if (!S || S.wl || S.asking || !navigator.wakeLock || document.hidden || Date.now() < (S.wlNext || 0)) return; S.asking = true; try { const w = await navigator.wakeLock.request('screen'); if (irlS !== S) w.release().catch(() => { }); else { S.wl = w; S.wlFail = 0; w.addEventListener('release', () => { if (S.wl === w) S.wl = null; }); } } catch { S.wlFail = (S.wlFail || 0) + 1; S.wlNext = Date.now() + 4000; } S.asking = false; };
+const irlKeep = () => { const S = irlS; if (S && S.raw.gps.length) store.set('irl.live', { t0: S.raw.t0, acct: acct.id, track: cfg.track, gps: S.raw.gps }); };
+async function irlStart() {
+  const m = $('irlMsg'), geo = geoOf(); if (irlS || !geo) return; if (!navigator.geolocation) { m.textContent = 'Ce navigateur ne donne pas la position : le mode IRL ne peut pas fonctionner ici.'; return; }
+  let mot = 'none'; const DM = window.DeviceMotionEvent; // le téléphone ne demande l'accord pour les mouvements que pendant un toucher : on commence par là
+  if (DM) { try { mot = typeof DM.requestPermission === 'function' ? await DM.requestPermission() : 'granted'; } catch { mot = 'denied'; } }
+  const raw = I.newRaw(), S = irlS = { raw, mot, trk: I.tracker(T, geo), fixN: 0, acc: -1, lastFix: 0, wl: null, hid: 0, hidAt: 0, last: 0, bestL: 0 };
+  S.onM = e => I.addMotion(raw, e); if (mot === 'granted') addEventListener('devicemotion', S.onM);
+  S.watch = navigator.geolocation.watchPosition(p => { if (irlS !== S) return; const g = I.addFix(raw, p); if (!g) return; S.fixN++; S.acc = g[3]; S.lastFix = Date.now(); const lap = S.trk.add(g); if (lap) { S.last = lap; S.bestL = S.bestL ? Math.min(S.bestL, lap) : lap; } if (S.fixN % 20 === 0) irlKeep(); },
+    e => { if (irlS === S && e.code === 1) irlAbort('Le téléphone a refusé de donner la position. Autorise la localisation pour ce site, avec « Position exacte » (Réglages de l\'iPhone, Confidentialité et sécurité, Service de localisation, Sites web Safari), puis recommence.'); }, { enableHighAccuracy: true, maximumAge: 0, timeout: 30000 });
+  m.textContent = ''; state = 'irlrec'; ui(); irlWake(); S.tick = setInterval(irlTick, 500); irlTick();
+}
+function irlTick() {
+  const S = irlS; if (!S) return; const now = Date.now(), t = (now - S.raw.t0) / 1000, mn = Math.floor(t / 60), age = S.lastFix ? (now - S.lastFix) / 1000 : 0, w = (id, s, warn) => { txt(id, s); $(id).className = warn ? 'w' : ''; };
+  txt('irT', `${mn}:${p2(Math.floor(t - mn * 60))}`); irlWake();
+  w('irGps', !S.fixN ? 'GPS : recherche de la position…' : age > 6 ? 'GPS : signal perdu' : S.acc > 100 ? 'GPS : position approximative seulement. Active « Position exacte » pour ce site.' : `GPS : précision ${Math.round(S.acc)} m` + (S.acc > 15 ? ', faible' : ''), !S.fixN ? t > 20 : age > 6 || S.acc > 15);
+  w('irMot', S.mot === 'granted' ? (S.raw.ni > 5 ? 'Mouvements : enregistrés' : 'Mouvements : en attente') : S.mot === 'none' ? 'Mouvements : pas de capteur ici, analyse au GPS seul' : 'Mouvements : non autorisés, analyse au GPS seul', S.mot !== 'granted');
+  w('irScr', S.wl ? 'Écran : maintenu allumé' : navigator.wakeLock && !(S.wlFail > 1) ? 'Écran : en attente…' : 'Écran : ce téléphone ne laisse pas le jeu le garder allumé. Règle « Verrouillage automatique » sur Jamais le temps de la session.', !S.wl);
+  w('irGap', S.hid > 3 ? `Enregistrement interrompu ${durFr(S.hid)} (écran éteint ou jeu quitté)` : '', true);
+  txt('irLap', S.trk.laps.length ? `Tour ${S.trk.laps.length} : ${fmt(S.last)} s · meilleur ${fmt(S.bestL)} s` : !S.fixN ? '' : S.trk.on ? 'Sur la piste' : 'Hors de la piste');
+}
+function irlHalt() { const S = irlS; if (!S) return null; irlS = null; navigator.geolocation.clearWatch(S.watch); removeEventListener('devicemotion', S.onM); clearInterval(S.tick); S.wl?.release().catch(() => { }); $('irKnob').style.transform = ''; return S; }
+function irlAbort(msg) { irlHalt(); store.set('irl.live', null); irlV = null; state = 'irl'; ui(); $('irlMsg').textContent = msg; }
+function irlStop() { const S = irlHalt(); if (!S) return; I.endRaw(S.raw); store.set('irl.live', null); irlDone(S.raw, false); }
+// une session simulée (le pilote automatique du jeu vu par un GPS et un accéléromètre de téléphone), pour voir le résultat avant d'aller sur la piste
+function irlTry() { const pick = k => { const c = corners[Math.min(k, corners.length - 1)]; return c.start < c.a ? { a: c.start, b: c.a } : null; }, a = pick(4), b = pick(7), early = {}; if (a) early[1] = early[2] = early[3] = early[4] = { ...a, m: 12 }; if (b) early[5] = { ...b, m: 9 };
+  const { raw } = I.simulate(T, L, geoOf(), { seed: Date.now() % 9973, t0: Date.now(), pace: [.9, .94, .97, .975, .96, .97, .985, .94], early }); irlDone(raw, true); }
+async function irlExport() {
+  const raw = irlRaw ? I.toJSON(irlRaw) : store.get('irl.raw', null); if (!raw) return; const name = `session-irl-${new Date(raw.t0).toISOString().slice(0, 16).replace(/[:T]/g, '-')}.json`, blob = new Blob([JSON.stringify({ app: 'irl', track: TRACKS[cfg.track].name, ...raw })], { type: 'application/json' });
+  try { const file = new File([blob], name, { type: 'application/json' }); if (navigator.canShare?.({ files: [file] })) { await navigator.share({ files: [file], title: 'Session IRL' }); return; } } catch (e) { if (e?.name === 'AbortError') return; }
+  const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+}
+function irlRecover() { const lv = store.get('irl.live', null); if (!lv?.gps?.length) return; store.set('irl.live', null); const raw = I.newRaw(lv.t0); raw.gps = lv.gps; raw.dur = lv.gps[lv.gps.length - 1][0]; irlDone(raw, false); }
+{ // le curseur de fin : un long glissement, qu'un frottement dans la poche ne fait pas par hasard
+  const k = $('irKnob'); let sx = null, mx = 1;
+  k.addEventListener('pointerdown', e => { if (!irlS) return; sx = local(e)[0]; mx = $('irSlide').clientWidth - 58; try { k.setPointerCapture(e.pointerId); } catch { } e.preventDefault(); });
+  k.addEventListener('pointermove', e => { if (sx != null) k.style.transform = `translateX(${clamp(local(e)[0] - sx, 0, mx)}px)`; });
+  k.addEventListener('pointerup', e => { if (sx == null) return; const d = local(e)[0] - sx; sx = null; if (d > mx * .85) irlStop(); else k.style.transform = ''; });
+  k.addEventListener('pointercancel', () => { sx = null; k.style.transform = ''; });
+}
+document.addEventListener('visibilitychange', () => { const S = irlS; if (!S) return; const now = Date.now(); if (document.hidden) { S.hidAt = now; irlKeep(); } else { if (S.hidAt) { S.raw.gaps.push([(S.hidAt - S.raw.t0) / 1000, (now - S.raw.t0) / 1000]); S.hid += (now - S.hidAt) / 1000; S.hidAt = 0; } irlWake(); } });
+addEventListener('pagehide', irlKeep);
+
 // ---------- Boucle ----------
 let last = 0, acc = 0, slowN = 0;
 function frame(now) {
@@ -414,7 +504,7 @@ function frame(now) {
   kart.updateMatrixWorld(); for (const k of [0, 1]) { const p = kart.rear(k ? 1 : -1); if (state === 'run' && surf.out < 0 && (car.lock || car.slide > .25) && Math.hypot(car.u, car.w) > 3) skids.mark(lastR[k], p); lastR[k].copy(p); }
   paint(); ghostPose(lapT); camera(dt); if (state === 'run' || state === 'pause') hud(); sound(); renderer.render(scene, cam);
 }
-window.__game = { get gl() { return { scene, cam, renderer, THREE }; }, get ads() { return world.ads.map(g => g.info); }, bench(n = 120) { const gl = renderer.getContext(), px = new Uint8Array(4); renderer.render(scene, cam); gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px); const t0 = performance.now(); for (let q = 0; q < n; q++) renderer.render(scene, cam); gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px); return { ms: +((performance.now() - t0) / n).toFixed(3), calls: renderer.info.render.calls, tris: renderer.info.render.triangles, geo: renderer.info.memory.geometries, tex: renderer.info.memory.textures, px: renderer.getPixelRatio() }; }, at(i) { i = ((i % T.N) + T.N) % T.N; Object.assign(car, C.placeKart(T, L, i)); hint = i; }, get secs() { return { secs, tgt, mine, exs, hist }; }, tilt(b, g) { onTilt({ beta: b, gamma: g }); return tiltSteer; }, get s() { return { state, lapT, lapNo, laps, v: car.u, i: loc.i, n: loc.n, out: surf.out, slide: car.slide, best: best?.time, ref: ref.time, corners, lastDebrief, calls: renderer.info.render, inp, dem, rot, VW, VH }; }, tick(n) { for (let q = 0; q < n; q++) tick(); }, bot(sc, n) { const o = L.v; const f = L.v.map(v => v * sc); for (let q = 0; q < n && state === 'run'; q++) { L.v = f; const a = P.autopilot(T, L, car, loc); L.v = o; Object.assign(inp, a); tick(); } Object.assign(inp, { steer: 0, thr: 0, brk: 0 }); } };
+window.__game = { get gl() { return { scene, cam, renderer, THREE }; }, get ads() { return world.ads.map(g => g.info); }, bench(n = 120) { const gl = renderer.getContext(), px = new Uint8Array(4); renderer.render(scene, cam); gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px); const t0 = performance.now(); for (let q = 0; q < n; q++) renderer.render(scene, cam); gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px); return { ms: +((performance.now() - t0) / n).toFixed(3), calls: renderer.info.render.calls, tris: renderer.info.render.triangles, geo: renderer.info.memory.geometries, tex: renderer.info.memory.textures, px: renderer.getPixelRatio() }; }, at(i) { i = ((i % T.N) + T.N) % T.N; Object.assign(car, C.placeKart(T, L, i)); hint = i; }, get secs() { return { secs, tgt, mine, exs, hist }; }, get irl() { return { I, T, L, geo: geoOf(), S: irlS, V: irlV, done: irlDone }; }, tilt(b, g) { onTilt({ beta: b, gamma: g }); return tiltSteer; }, get s() { return { state, lapT, lapNo, laps, v: car.u, i: loc.i, n: loc.n, out: surf.out, slide: car.slide, best: best?.time, ref: ref.time, corners, lastDebrief, calls: renderer.info.render, inp, dem, rot, VW, VH }; }, tick(n) { for (let q = 0; q < n; q++) tick(); }, bot(sc, n) { const o = L.v; const f = L.v.map(v => v * sc); for (let q = 0; q < n && state === 'run'; q++) { L.v = f; const a = P.autopilot(T, L, car, loc); L.v = o; Object.assign(inp, a); tick(); } Object.assign(inp, { steer: 0, thr: 0, brk: 0 }); } };
 addEventListener('resize', fit); addEventListener('orientationchange', () => setTimeout(fit, 250));
 loadTrack(); fit(); ui(); $('load').remove(); requestAnimationFrame(frame); { const p = store.get('pass', ''); if (p) enter(p, true); else introFetch(); }
 const standalone = navigator.standalone || matchMedia('(display-mode: standalone)').matches || matchMedia('(display-mode: fullscreen)').matches; let framed = true; try { framed = window.top !== window; } catch { }
