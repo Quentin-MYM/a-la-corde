@@ -58,8 +58,9 @@ export function buildTrack(raw, reverse) {
     tx.push(dx / l); ty.push(dy / l); nx.push(-dy / l); ny.push(dx / l);
   }
   // Pont : la piste se croise elle-même. On cherche le croisement.
-  let up = -1, low = -1, best = 9;
-  for (let i = 0; i < N; i++) for (let j = i + 60; j < N; j++) {
+  // Une piste sans pont (raw.bridge absent) reste à plat.
+  const B = raw.bridge; let up = -1, low = -1, best = 9;
+  if (B) for (let i = 0; i < N; i++) for (let j = i + 60; j < N; j++) {
     if (N - j + i < 60) continue;
     const d = Math.hypot(x[i] - x[j], y[i] - y[j]);
     if (d < best) { best = d; up = i; low = j; }
@@ -69,19 +70,19 @@ export function buildTrack(raw, reverse) {
   const ease = t => { t = clamp(t, 0, 1); return t * t * (3 - 2 * t); };
   // Relief relevé sur la vidéo embarquée : la piste grimpe sur le pont par une rampe courte, en redescend par une pente plus longue,
   // et repasse dessous dans une légère cuvette. Les distances sont comptées dans le sens normal de roulage.
-  const B = raw.bridge, along = (i, c) => { let d = i - c; if (d > N / 2) d -= N; if (d < -N / 2) d += N; return d * ds * (reverse ? -1 : 1); };
+  const along = (i, c) => { let d = i - c; if (d > N / 2) d -= N; if (d < -N / 2) d += N; return d * ds * (reverse ? -1 : 1); };
   const hump = (d, h, flat, before, after) => h * ease(1 - (Math.abs(d) - flat) / (d < 0 ? before : after));
   let z = new Array(N);
-  for (let i = 0; i < N; i++) z[i] = hump(along(i, up), B.up, B.top, B.climb, B.descent) - hump(along(i, low), B.low, 5, B.dip, B.dip);
+  for (let i = 0; i < N; i++) z[i] = B ? hump(along(i, up), B.up, B.top, B.climb, B.descent) - hump(along(i, low), B.low, 5, B.dip, B.dip) : 0;
   for (let q = 0; q < 4; q++) z = z.map((v, i) => (z[(i + N - 1) % N] + 2 * v + z[(i + 1) % N]) / 4);
   const sl = z.map((_, i) => (z[(i + 1) % N] - z[(i + N - 1) % N]) / (2 * ds)), kv = z.map((_, i) => (z[(i + 1) % N] - 2 * z[i] + z[(i + N - 1) % N]) / (ds * ds));
-  const bridge = { up, low };
+  const bridge = B ? { up, low } : null, room = raw.margin ?? 3.6;   // room : recul maximal des barrières (une piste couverte les a au ras de la ligne)
   // Dégagement avant les pneus, de chaque côté
   const side = (sg) => {
     const out = [];
     for (let i = 0; i < N; i++) {
-      const w = sg > 0 ? WL[i] : WR[i]; let m = 3.6;
-      if (gap(i, up) < 13) m = .55; else if (gap(i, low) < 10) m = .55;
+      const w = sg > 0 ? WL[i] : WR[i]; let m = room;
+      if (B && gap(i, up) < 13) m = .55; else if (B && gap(i, low) < 10) m = .55;
       else for (let t = .5; t <= 8.4; t += .3) {
         const px = x[i] + sg * nx[i] * (w + t), py = y[i] + sg * ny[i] * (w + t); let hit = false;
         for (let j = 0; j < N; j += 1) {

@@ -9,7 +9,7 @@ import * as I from './irl.js';
 const $ = id => document.getElementById(id), clamp = (x, a, b) => x < a ? a : x > b ? b : x, DT = 1 / 240;
 const COL = [[.13, .86, .32], [1, .58, .04], [1, .13, .1]], GREY = [.55, .56, .6];
 const store = { get(k, d) { try { const v = JSON.parse(localStorage.getItem('corde.' + k)); return v ?? d; } catch { return d; } }, set(k, v) { try { localStorage.setItem('corde.' + k, JSON.stringify(v)); } catch { } } };
-const cfg = Object.assign({ track: 0, rev: 0, mode: 'learn', view: 'helmet', ghost: 'ideal', sens: 1, sound: 1, tilt: 0, auto: 0 }, store.get('cfg', {})); if (!cfg.v2) { cfg.v2 = 1; cfg.view = 'helmet'; } // la vue de base est la vue casque (appliquée une fois aux appareils déjà réglés)
+const cfg = Object.assign({ track: 0, rev: 0, mode: 'learn', view: 'helmet', ghost: 'ideal', sens: 1, sound: 1, tilt: 0, auto: 0 }, store.get('cfg', {})); if (!cfg.v2) { cfg.v2 = 1; cfg.view = 'helmet'; } if (!TRACKS[cfg.track]) cfg.track = 0; // la vue de base est la vue casque (appliquée une fois aux appareils déjà réglés)
 cfg.rev = 0; // un seul sens : le sens normal de la piste, départ vers la gauche
 const save = () => store.set('cfg', cfg);
 const fmt = t => { if (!t && t !== 0) return '–'; const m = Math.floor(t / 60), s = t - m * 60; return (m ? m + ':' + (s < 10 ? '0' : '') : '') + s.toFixed(2).replace('.', ','); };
@@ -24,7 +24,9 @@ scene.background = new THREE.Color(0xa9cbe6); scene.fog = new THREE.Fog(0xb9d3e6
   const es = new THREE.Scene(), c = document.createElement('canvas'); c.width = 4; c.height = 64; const q = c.getContext('2d'), gr = q.createLinearGradient(0, 0, 0, 64); gr.addColorStop(0, '#9fc4ee'); gr.addColorStop(.48, '#eef3f8'); gr.addColorStop(.52, '#8a8f84'); gr.addColorStop(1, '#4d5246'); q.fillStyle = gr; q.fillRect(0, 0, 4, 64);
   const tx = new THREE.CanvasTexture(c); tx.colorSpace = THREE.SRGBColorSpace; es.add(new THREE.Mesh(new THREE.SphereGeometry(10, 16, 12), new THREE.MeshBasicMaterial({ map: tx, side: THREE.BackSide }))); const sunB = new THREE.Mesh(new THREE.SphereGeometry(1.2, 8, 6), new THREE.MeshBasicMaterial({ color: 0xffffff })); sunB.position.set(3, 6.4, 7); es.add(sunB);
   const pm = new THREE.PMREMGenerator(renderer); scene.environment = pm.fromScene(es, .03).texture; scene.environmentIntensity = 1; pm.dispose(); }
-scene.add(new THREE.HemisphereLight(0xdcecff, 0x7a8250, 2.1)); const sun = new THREE.DirectionalLight(0xfff0d0, 2.2); sun.position.set(35, 71, 77); scene.add(sun);
+const hemi = new THREE.HemisphereLight(0xdcecff, 0x7a8250, 2.1); scene.add(hemi); const sun = new THREE.DirectionalLight(0xfff0d0, 2.2); sun.position.set(35, 71, 77); scene.add(sun);
+// dehors : ciel bleu et soleil ; sous une halle : lumière blanche qui tombe du toit, sans soleil franc
+const lightFor = indoor => { hemi.color.set(indoor ? 0xf4f3ec : 0xdcecff); hemi.groundColor.set(indoor ? 0x4c4a46 : 0x7a8250); hemi.intensity = indoor ? 2.5 : 2.1; sun.color.set(indoor ? 0xffffff : 0xfff0d0); sun.intensity = indoor ? .9 : 2.2; sun.position.set(...(indoor ? [8, 80, 12] : [35, 71, 77])); };
 const wantRot = () => touchDev && innerHeight > innerWidth && state !== 'gate' && state !== 'login' && state !== 'irlrec';
 function fit() {
   const w = innerWidth, h = innerHeight; rot = wantRot(); app.classList.toggle('rot', rot);
@@ -44,7 +46,7 @@ function free(o) { o.traverse(m => { m.geometry?.dispose(); const a = m.material
 function loadTrack() {
   if (world) { free(world.root); free(lineMesh); }
   const D = TRACKS[cfg.track], off = D.off[cfg.rev], decor = cfg.rev ? null : DECOR[D.name]; T = applyDecor(P.buildTrack(D.raw, !!cfg.rev), decor); L = P.profile(T, off); L.off = off;
-  corners = C.findCorners(T, L); ref = C.referenceLap(T, L); secs = C.findSections(T, corners, ref); secOf = new Int8Array(T.N); secs.forEach(s => secOf.fill(s.k, s.a, s.b)); world = buildWorld(T, L, corners, decor || {}); world.setAds(pubs); scene.fog.color.set(world.horizon); scene.background.set(world.horizon); lineMesh = buildLine(T, L); scene.add(world.root, lineMesh);
+  corners = C.findCorners(T, L); ref = C.referenceLap(T, L); secs = C.findSections(T, corners, ref); secOf = new Int8Array(T.N); secs.forEach(s => secOf.fill(s.k, s.a, s.b)); world = buildWorld(T, L, corners, decor || (D.raw.margin != null ? { indoor: {}, dark: .6 } : {})); lightFor(world.indoor); document.body.classList.toggle('indoor', world.indoor); world.setAds(pubs); scene.fog.color.set(world.horizon); scene.background.set(world.horizon); lineMesh = buildLine(T, L); scene.add(world.root, lineMesh);
   best = acct ? bestOf(acct) : null; loadHist(); remoteSecRead(store.get(`remoteSec.${cfg.track}.${cfg.rev}`, null)); loadSecs(); zoomC = null;
   mapPath = null; spawn(); menuTexts();
 }
@@ -136,7 +138,7 @@ let camYaw = 0, orbit = 0; const camP = new THREE.Vector3(), look = new THREE.Ve
 const zAt = (i, f) => P.lerpAt(T, T.z, i, f);
 function camera(dt) {
   const z = zAt(loc.i, loc.f), v = Math.hypot(car.u, car.w);
-  if (state === 'menu') { orbit += dt * .05; cam.fov = 46; cam.updateProjectionMatrix(); const a = -1.2 + Math.sin(orbit) * .35, d = 128; cam.position.set(Math.cos(a) * d * .55 - 2, 92, -Math.sin(a) * d * .8); cam.up.set(0, 1, 0); cam.setViewOffset(VW, VH, -VW * .2, 0, VW, VH); cam.lookAt(0, 0, 2); return; }
+  if (state === 'menu') { orbit += dt * .05; cam.fov = 46; cam.updateProjectionMatrix(); const k = world.indoor ? 1.36 : 1, cx = world.indoor ? -7 : 0, a = -1.2 + Math.sin(orbit) * .35, d = 128 * k; cam.position.set(Math.cos(a) * d * .55 - 2 + cx, 92 * k, -Math.sin(a) * d * .8); cam.up.set(0, 1, 0); cam.setViewOffset(VW, VH, -VW * .2, 0, VW, VH); cam.lookAt(cx, 0, 2); return; }   // la halle est plus large que Lohéac : on recule
   cam.clearViewOffset();
   if (window.__free) { const f = window.__free; cam.fov = f[6] || 40; cam.up.set(0, 1, 0); cam.position.set(f[0], f[2], -f[1]); cam.lookAt(f[3], f[5], -f[4]); cam.updateProjectionMatrix(); return; }   // mise au point : caméra libre
   if (window.__cam) { const [dx, dy, dz] = window.__cam; cam.fov = 40; cam.up.set(0, 1, 0); { const c = Math.cos(car.psi), s = Math.sin(car.psi); cam.position.set(car.x + c * dx - s * dz, z + dy, -(car.y + s * dx + c * dz)); } cam.lookAt(car.x, z + .35, -car.y); cam.updateProjectionMatrix(); return; }
@@ -240,7 +242,8 @@ function ui() {
   $('fsHelp').hidden = true; $('lap').classList.remove('on'); if (state !== 'run') { $('toast').classList.remove('on'); inp.steer = inp.thr = inp.brk = 0; touches.clear(); $('knob').style.transform = ''; $('sec').className = ''; for (const id of ['pg', 'pb', 'pl']) $(id).classList.remove('on'); }
   $('toDb').disabled = !hist.length; kart.cockpit(cfg.view === 'helmet' && state !== 'menu'); document.querySelectorAll('[data-k]').forEach(b => b.setAttribute('aria-pressed', String(cfg[b.dataset.k]) === b.dataset.v)); if (state === 'debrief') drawDebrief(); if (state === 'irl') drawIrl(); if (engine) engine.master.gain.setTargetAtTime(state === 'run' && +cfg.sound ? .5 : 0, engine.ctx.currentTime, .05);
 }
-function menuTexts() { $('mInfo').textContent = `${Math.round(T.L)} m, ${corners.length} virages, un pont. Tour idéal ${fmt(ref.time)} s.`; $('mBest').textContent = (best ? `Toi : ${fmt(best.time)} s. ` : 'Pas encore de temps. ') + (me && trackBest() ? `Piste : ${fmt(trackBest().time)} s (${trackBest().p.name}).` : ''); }
+const PLACE = { 'Lohéac': 'Lohéac, Les Clos d\'Ahaut', 'Roazhon': 'Roazhon, piste couverte' };
+function menuTexts() { const nm = TRACKS[cfg.track].name; $('mPlace').textContent = PLACE[nm] || nm; $('mInfo').textContent = `${Math.round(T.L)} m, ${corners.length} virages, ${T.bridge ? 'un pont' : 'à plat sous la halle'}. Tour idéal ${fmt(ref.time)} s.`; $('mBest').textContent = (best ? `Toi : ${fmt(best.time)} s. ` : 'Pas encore de temps. ') + (me && trackBest() ? `Piste : ${fmt(trackBest().time)} s (${trackBest().p.name}).` : ''); }
 
 // ---------- Mot de passe et joueurs ----------
 // Noms et photos sont chiffrés : le bon mot de passe est celui qui les déchiffre.
@@ -433,7 +436,7 @@ function irlDone(raw, sim) {
 function drawIrl() {
   const home = !irlV, el = (t, s, c) => { const e = document.createElement(t); if (s != null) e.textContent = s; if (c) e.className = c; return e; }; $('irlHome').hidden = !home; $('irlRes').hidden = home; $('irlClose').textContent = home ? 'Fermer' : 'Retour';
   if (home) {
-    $('irlSub').textContent = geoOf() ? 'Sur le vrai circuit, le téléphone dans la poche : il enregistre ta position et tes mouvements, puis le coach analyse tes tours, section par section.' : 'Ce circuit n\'est pas encore calé sur le terrain.'; $('irlGo').disabled = $('irlTry').disabled = !geoOf();
+    $('irlSub').textContent = geoOf() ? 'Sur le vrai circuit, le téléphone dans la poche : il enregistre ta position et tes mouvements, puis le coach analyse tes tours, section par section.' : world.indoor ? 'Le mode IRL ne marche pas sur cette piste : elle est couverte, et le GPS ne passe pas sous un toit. Choisis Lohéac pour l\'utiliser.' : 'Ce circuit n\'est pas encore calé sur le terrain.'; $('irlGo').disabled = $('irlTry').disabled = !geoOf();
     const lv = store.get('irl.live', null); $('irlRecov').hidden = !(lv && lv.acct === acct.id && lv.track === cfg.track && lv.gps?.length > 30); $('irlExp2').hidden = !(store.get('irl.fail', 0) && (irlRaw || store.get('irl.rawId', 0)));
     const list = irlList().slice().reverse(); $('irlListT').hidden = !list.length;
     $('irlList').replaceChildren(...list.map(e => { const li = el('li'), b = el('button'), ok = e.laps.filter(l => !l.slow); b.dataset.irl = e.id; b.append(el('b', (e.sim ? 'Essai simulé du ' : 'Session du ') + dateFr(e.id)), el('span', `${ok.length} tour${ok.length > 1 ? 's' : ''} · meilleur ${fmt(Math.min(...ok.map(l => l.time)))} s`), el('i', '›')); li.append(b); return li; }));
@@ -502,7 +505,8 @@ function frame(now) {
   else if (state !== 'pause') return;
   const z = zAt(loc.i, loc.f), slope = (T.z[(loc.i + 1) % T.N] - T.z[(loc.i + T.N - 1) % T.N]) / (2 * T.ds); kart.pose(car, z + .02 + (surf.out > 0 ? Math.random() * .02 : 0), Math.atan(slope), state === 'run' || state === 'menu' ? dt : 0);
   kart.updateMatrixWorld(); for (const k of [0, 1]) { const p = kart.rear(k ? 1 : -1); if (state === 'run' && surf.out < 0 && (car.lock || car.slide > .25) && Math.hypot(car.u, car.w) > 3) skids.mark(lastR[k], p); lastR[k].copy(p); }
-  paint(); ghostPose(lapT); camera(dt); if (state === 'run' || state === 'pause') hud(); sound(); renderer.render(scene, cam);
+  paint(); ghostPose(lapT); camera(dt); if (world.over.length) { const v = cam.position.y < world.roofY; if (world.over[0].visible !== v) for (const m of world.over) m.visible = v; }   // caméra au-dessus de la halle : on enlève le toit
+  if (state === 'run' || state === 'pause') hud(); sound(); renderer.render(scene, cam);
 }
 window.__game = { get gl() { return { scene, cam, renderer, THREE }; }, get ads() { return world.ads.map(g => g.info); }, bench(n = 120) { const gl = renderer.getContext(), px = new Uint8Array(4); renderer.render(scene, cam); gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px); const t0 = performance.now(); for (let q = 0; q < n; q++) renderer.render(scene, cam); gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px); return { ms: +((performance.now() - t0) / n).toFixed(3), calls: renderer.info.render.calls, tris: renderer.info.render.triangles, geo: renderer.info.memory.geometries, tex: renderer.info.memory.textures, px: renderer.getPixelRatio() }; }, at(i) { i = ((i % T.N) + T.N) % T.N; Object.assign(car, C.placeKart(T, L, i)); hint = i; }, get secs() { return { secs, tgt, mine, exs, hist }; }, get irl() { return { I, T, L, geo: geoOf(), S: irlS, V: irlV, done: irlDone }; }, tilt(b, g) { onTilt({ beta: b, gamma: g }); return tiltSteer; }, get s() { return { state, lapT, lapNo, laps, v: car.u, i: loc.i, n: loc.n, out: surf.out, slide: car.slide, best: best?.time, ref: ref.time, corners, lastDebrief, calls: renderer.info.render, inp, dem, rot, VW, VH }; }, tick(n) { for (let q = 0; q < n; q++) tick(); }, bot(sc, n) { const o = L.v; const f = L.v.map(v => v * sc); for (let q = 0; q < n && state === 'run'; q++) { L.v = f; const a = P.autopilot(T, L, car, loc); L.v = o; Object.assign(inp, a); tick(); } Object.assign(inp, { steer: 0, thr: 0, brk: 0 }); } };
 addEventListener('resize', fit); addEventListener('orientationchange', () => setTimeout(fit, 250));
