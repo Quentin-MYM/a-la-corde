@@ -65,7 +65,7 @@ function tick() {
   loc = P.locate(T, car.x, car.y, hint); const hit = P.collide(T, car, loc); if (hit > 1.2) thump(hit);
   surf = P.surfaceAt(T, loc); if (lapOn) lapT += DT;
   if (state === 'run' && !demo) { let e = car.psi - Math.atan2(T.ty[loc.i], T.tx[loc.i]); if (Math.cos(e) < -.2 && Math.hypot(car.u, car.w) < 2.5) { if (++stuck === 200) toast('Tête-à-queue : touche la flèche ronde pour repartir', 3500); } else stuck = 0; }
-  if (surf.out > .75) { offT += DT; if (offT > .12 && valid && lapOn) { valid = false; if (!demo && state === 'run') toast('Hors piste : ce tour ne compte pas', 1800); } } else offT = 0;
+  // un tour compte toujours, même en coupant ou en sortant de la piste
   if (loc.i !== hint) {
     const fwd = (loc.i - hint + T.N) % T.N < T.N / 2, V = Math.hypot(car.u, car.w);
     if (fwd) {
@@ -86,7 +86,7 @@ function lapDone() {
       lapCard(lastDebrief, w);
     }
   }
-  lapOn = true; lapT = over; rec = C.newRec(T.N); valid = surf.out < .75; lineHit = lineTot = 0;
+  lapOn = true; lapT = over; rec = C.newRec(T.N); valid = true; lineHit = lineTot = 0;
 }
 function medal(t) { const d = t - ref.time; return d < .8 ? 'Or' : d < 2 ? 'Argent' : d < 4 ? 'Bronze' : ''; }
 
