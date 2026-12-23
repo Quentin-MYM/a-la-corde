@@ -3,11 +3,13 @@ import * as C from './coach.js';
 import { TRACKS } from './tracks.js';
 import { ONLINE } from './config.js';
 import { THREE, buildWorld, buildKart, buildLine, buildSkids } from './world.js';
+import { DECOR, applyDecor } from './decor.js';
 
 const $ = id => document.getElementById(id), clamp = (x, a, b) => x < a ? a : x > b ? b : x, DT = 1 / 240;
 const COL = [[.13, .86, .32], [1, .58, .04], [1, .13, .1]], GREY = [.55, .56, .6];
 const store = { get(k, d) { try { const v = JSON.parse(localStorage.getItem('corde.' + k)); return v ?? d; } catch { return d; } }, set(k, v) { try { localStorage.setItem('corde.' + k, JSON.stringify(v)); } catch { } } };
-const cfg = Object.assign({ track: 0, rev: 0, mode: 'learn', view: 'chase', ghost: 'ideal', sens: 1, sound: 1 }, store.get('cfg', {})); cfg.rev = 0; // un seul sens : le sens normal de la piste, départ vers la gauche
+const cfg = Object.assign({ track: 0, rev: 0, mode: 'learn', view: 'helmet', ghost: 'ideal', sens: 1, sound: 1 }, store.get('cfg', {})); if (!cfg.v2) { cfg.v2 = 1; cfg.view = 'helmet'; } // la vue de base est la vue casque (appliquée une fois aux appareils déjà réglés)
+cfg.rev = 0; // un seul sens : le sens normal de la piste, départ vers la gauche
 const save = () => store.set('cfg', cfg);
 const fmt = t => { if (!t && t !== 0) return '–'; const m = Math.floor(t / 60), s = t - m * 60; return (m ? m + ':' + (s < 10 ? '0' : '') : '') + s.toFixed(2).replace('.', ','); };
 const sgn = d => (d < 0 ? '−' : '+') + Math.abs(d).toFixed(2).replace('.', ',');
@@ -16,12 +18,12 @@ const sgn = d => (d < 0 ? '−' : '+') + Math.abs(d).toFixed(2).replace('.', ','
 const app = $('app'), touchDev = matchMedia('(pointer:coarse)').matches; let rot = false, VW = 1, VH = 1;
 const renderer = new THREE.WebGLRenderer({ canvas: $('gl'), antialias: true, powerPreference: 'high-performance' });
 const scene = new THREE.Scene(), cam = new THREE.PerspectiveCamera(58, 1, .1, 900);
-scene.background = new THREE.Color(0xa9cbe6); scene.fog = new THREE.Fog(0xb9d3e6, 90, 420);
+scene.background = new THREE.Color(0xa9cbe6); scene.fog = new THREE.Fog(0xb9d3e6, 150, 640);
 { // reflets doux sur les plastiques et le métal du kart : un ciel simplifié comme environnement
   const es = new THREE.Scene(), c = document.createElement('canvas'); c.width = 4; c.height = 64; const q = c.getContext('2d'), gr = q.createLinearGradient(0, 0, 0, 64); gr.addColorStop(0, '#9fc4ee'); gr.addColorStop(.48, '#eef3f8'); gr.addColorStop(.52, '#8a8f84'); gr.addColorStop(1, '#4d5246'); q.fillStyle = gr; q.fillRect(0, 0, 4, 64);
-  const tx = new THREE.CanvasTexture(c); tx.colorSpace = THREE.SRGBColorSpace; es.add(new THREE.Mesh(new THREE.SphereGeometry(10, 16, 12), new THREE.MeshBasicMaterial({ map: tx, side: THREE.BackSide }))); const sunB = new THREE.Mesh(new THREE.SphereGeometry(1.2, 8, 6), new THREE.MeshBasicMaterial({ color: 0xffffff })); sunB.position.set(-5, 7, 3); es.add(sunB);
+  const tx = new THREE.CanvasTexture(c); tx.colorSpace = THREE.SRGBColorSpace; es.add(new THREE.Mesh(new THREE.SphereGeometry(10, 16, 12), new THREE.MeshBasicMaterial({ map: tx, side: THREE.BackSide }))); const sunB = new THREE.Mesh(new THREE.SphereGeometry(1.2, 8, 6), new THREE.MeshBasicMaterial({ color: 0xffffff })); sunB.position.set(3, 6.4, 7); es.add(sunB);
   const pm = new THREE.PMREMGenerator(renderer); scene.environment = pm.fromScene(es, .03).texture; scene.environmentIntensity = 1; pm.dispose(); }
-scene.add(new THREE.HemisphereLight(0xdcecff, 0x7a8250, 2.1)); const sun = new THREE.DirectionalLight(0xfff0d0, 2.2); sun.position.set(-60, 90, 40); scene.add(sun);
+scene.add(new THREE.HemisphereLight(0xdcecff, 0x7a8250, 2.1)); const sun = new THREE.DirectionalLight(0xfff0d0, 2.2); sun.position.set(35, 71, 77); scene.add(sun);
 const wantRot = () => touchDev && innerHeight > innerWidth && state !== 'gate' && state !== 'login';
 function fit() {
   const w = innerWidth, h = innerHeight; rot = wantRot(); app.classList.toggle('rot', rot);
@@ -40,8 +42,8 @@ const bestOf = p => { const b = store.get(bestKey(p), null); return b && b.t && 
 function free(o) { o.traverse(m => { m.geometry?.dispose(); const a = m.material; if (a) { a.map?.dispose(); a.dispose(); } }); scene.remove(o); }
 function loadTrack() {
   if (world) { free(world.root); free(lineMesh); }
-  const D = TRACKS[cfg.track], off = D.off[cfg.rev]; T = P.buildTrack(D.raw, !!cfg.rev); L = P.profile(T, off); L.off = off;
-  corners = C.findCorners(T, L); ref = C.referenceLap(T, L); world = buildWorld(T, L, corners); world.setAds(pubs); lineMesh = buildLine(T, L); scene.add(world.root, lineMesh);
+  const D = TRACKS[cfg.track], off = D.off[cfg.rev], decor = cfg.rev ? null : DECOR[D.name]; T = applyDecor(P.buildTrack(D.raw, !!cfg.rev), decor); L = P.profile(T, off); L.off = off;
+  corners = C.findCorners(T, L); ref = C.referenceLap(T, L); world = buildWorld(T, L, corners, decor || {}); world.setAds(pubs); scene.fog.color.set(world.horizon); scene.background.set(world.horizon); lineMesh = buildLine(T, L); scene.add(world.root, lineMesh);
   best = acct ? bestOf(acct) : null; loadHist(); zoomC = null;
   mapPath = null; spawn(); menuTexts();
 }
@@ -111,7 +113,7 @@ function camera(dt) {
   if (window.__cam) { const [dx, dy, dz] = window.__cam; cam.fov = 40; cam.up.set(0, 1, 0); { const c = Math.cos(car.psi), s = Math.sin(car.psi); cam.position.set(car.x + c * dx - s * dz, z + dy, -(car.y + s * dx + c * dz)); } cam.lookAt(car.x, z + .35, -car.y); cam.updateProjectionMatrix(); return; }
   const slip = Math.atan2(car.w, Math.max(3, car.u)); let e = car.psi + slip * .6 + car.r * .09 - camYaw; e = Math.atan2(Math.sin(e), Math.cos(e)); camYaw += e * Math.min(1, dt * 7.5);
   if (cfg.view === 'top') { cam.fov = 50; cam.up.set(Math.cos(camYaw), 0, -Math.sin(camYaw)); cam.position.set(car.x + Math.cos(camYaw) * 6, z + 30, -(car.y + Math.sin(camYaw) * 6)); cam.lookAt(cam.position.x, 0, cam.position.z); }
-  else if (cfg.view === 'helmet') { cam.up.set(0, 1, 0); cam.fov = 70; const c = Math.cos(car.psi), s = Math.sin(car.psi), a = car.psi + clamp(car.r * .22, -.4, .4); cam.position.set(car.x - c * .26, z + 1.02, -(car.y - s * .26)); cam.lookAt(cam.position.x + Math.cos(a) * 10, z - .7 + zLook(10) * .5, cam.position.z - Math.sin(a) * 10); }
+  else if (cfg.view === 'helmet') { cam.up.set(0, 1, 0); cam.fov = window.__fov || 70; const c = Math.cos(car.psi), s = Math.sin(car.psi), a = car.psi + clamp(car.r * .22, -.4, .4); cam.position.set(car.x - c * .26, z + 1.02, -(car.y - s * .26)); cam.lookAt(cam.position.x + Math.cos(a) * 10, z - .7 + zLook(10) * .5, cam.position.z - Math.sin(a) * 10); }
   else { cam.up.set(0, 1, 0); cam.fov = 58 + v * .35; const c = Math.cos(camYaw), s = Math.sin(camYaw), zb = zAt((loc.i - 4 + T.N) % T.N, 0); camP.set(car.x - c * 3.4, Math.max(z, zb * .6 + z * .4) + 2.15, -(car.y - s * 3.7)); cam.position.copy(camP); look.set(car.x + c * 6.5, z + .15 + zLook(8) * .5, -(car.y + s * 6.5)); cam.lookAt(look); }
   cam.updateProjectionMatrix();
 }
@@ -347,7 +349,7 @@ function frame(now) {
   kart.updateMatrixWorld(); for (const k of [0, 1]) { const p = kart.rear(k ? 1 : -1); if (state === 'run' && surf.out < 0 && (car.lock || car.slide > .25) && Math.hypot(car.u, car.w) > 3) skids.mark(lastR[k], p); lastR[k].copy(p); }
   paint(); ghostPose(lapT); camera(dt); if (state === 'run' || state === 'pause') hud(); sound(); renderer.render(scene, cam);
 }
-window.__game = { get ads() { return world.ads.map(g => g.info); }, at(i) { i = ((i % T.N) + T.N) % T.N; Object.assign(car, C.placeKart(T, L, i)); hint = i; }, get s() { return { state, lapT, lapNo, laps, v: car.u, i: loc.i, n: loc.n, out: surf.out, slide: car.slide, best: best?.time, ref: ref.time, corners, lastDebrief, calls: renderer.info.render, inp, dem, rot, VW, VH }; }, tick(n) { for (let q = 0; q < n; q++) tick(); }, bot(sc, n) { const o = L.v; const f = L.v.map(v => v * sc); for (let q = 0; q < n && state === 'run'; q++) { L.v = f; const a = P.autopilot(T, L, car, loc); L.v = o; Object.assign(inp, a); tick(); } Object.assign(inp, { steer: 0, thr: 0, brk: 0 }); } };
+window.__game = { get ads() { return world.ads.map(g => g.info); }, bench(n = 120) { const gl = renderer.getContext(), px = new Uint8Array(4); renderer.render(scene, cam); gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px); const t0 = performance.now(); for (let q = 0; q < n; q++) renderer.render(scene, cam); gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px); return { ms: +((performance.now() - t0) / n).toFixed(3), calls: renderer.info.render.calls, tris: renderer.info.render.triangles, geo: renderer.info.memory.geometries, tex: renderer.info.memory.textures, px: renderer.getPixelRatio() }; }, at(i) { i = ((i % T.N) + T.N) % T.N; Object.assign(car, C.placeKart(T, L, i)); hint = i; }, get s() { return { state, lapT, lapNo, laps, v: car.u, i: loc.i, n: loc.n, out: surf.out, slide: car.slide, best: best?.time, ref: ref.time, corners, lastDebrief, calls: renderer.info.render, inp, dem, rot, VW, VH }; }, tick(n) { for (let q = 0; q < n; q++) tick(); }, bot(sc, n) { const o = L.v; const f = L.v.map(v => v * sc); for (let q = 0; q < n && state === 'run'; q++) { L.v = f; const a = P.autopilot(T, L, car, loc); L.v = o; Object.assign(inp, a); tick(); } Object.assign(inp, { steer: 0, thr: 0, brk: 0 }); } };
 addEventListener('resize', fit); addEventListener('orientationchange', () => setTimeout(fit, 250));
 loadTrack(); fit(); ui(); $('load').remove(); requestAnimationFrame(frame); { const p = store.get('pass', ''); if (p) enter(p, true); else introFetch(); }
 const standalone = navigator.standalone || matchMedia('(display-mode: standalone)').matches || matchMedia('(display-mode: fullscreen)').matches; let framed = true; try { framed = window.top !== window; } catch { }

@@ -173,7 +173,7 @@ export function stepKart(c, inp, dt, surf) {
   const Fin = Math.max(0, Fzr / 2 - G.rollR * m * Math.abs(c.ay) * G.h / G.track - G.jack * Math.abs(d));
   const Mx = -G.track * Fin * clamp(G.axle * c.r * G.track / (2 * Math.max(Math.abs(c.u), 1.5)), -1, 1) * mu * G.muR * (1 - s);
   c.lift = Fzr > 1 ? 1 - Fin / (Fzr / 2) : 1;
-  const dr = (G.cda * V / m + surf.drag / (V + .5)), rollx = G.roll * Math.tanh(c.u * 3);
+  const dr = (G.cda * V / m + surf.drag / (V + .5) + (surf.mud || 0)), rollx = G.roll * Math.tanh(c.u * 3);
   const ax = (Fx - Ff * sd) / m - dr * c.u - rollx, ay = (Ff * cd + Fyr) / m - dr * c.w;
   c.u += (ax + gl + c.r * c.w) * dt; c.w += (ay + gt - c.r * c.u) * dt; c.r += (G.a * Ff * cd - G.b * Fyr + Mx) / G.iz * dt;
   if (V < .25 && thr < .05 && Math.abs(gl) < .3) { c.u *= .9; c.w *= .9; c.r *= .9; }
@@ -203,7 +203,9 @@ export function collide(T, c, loc) {
 export function surfaceAt(T, loc) {
   const l = lerpAt(T, T.wl, loc.i, loc.f), r = lerpAt(T, T.wr, loc.i, loc.f), out = Math.max(loc.n - l, -r - loc.n);
   const g = clamp((out + .1) / .8, 0, 1); // 0 = piste, 1 = les quatre roues dans l'herbe
-  return { grip: 1 - .46 * g, drag: 2.6 * g, out, slope: lerpAt(T, T.sl, loc.i, loc.f), kv: T.kv[loc.i], tx: T.tx[loc.i], ty: T.ty[loc.i] };
+  // pelouse ouverte, sans barrière : loin de la piste le sol est mou et le kart s'y enlise (on ne coupe pas à travers), T.soft dit à partir d'où
+  const so = T.soft ? T.soft[loc.n > 0 ? 0 : 1][loc.i] : 0, mud = so ? 1.5 * clamp((out - so) / 1.5, 0, 1) : 0;
+  return { grip: 1 - .46 * g, drag: 2.6 * g, mud, out, slope: lerpAt(T, T.sl, loc.i, loc.f), kv: T.kv[loc.i], tx: T.tx[loc.i], ty: T.ty[loc.i] };
 }
 export const FLAT = { grip: 1, drag: 0, out: -1, slope: 0, kv: 0, tx: 1, ty: 0 };
 // Pilote automatique : suit la ligne idéale (démo et tour de référence)
