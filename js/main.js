@@ -1,7 +1,7 @@
 import * as P from './physics.js';
 import * as C from './coach.js';
 import { TRACKS } from './tracks.js';
-import { THREE, buildWorld, buildKart, buildLine } from './world.js';
+import { THREE, buildWorld, buildKart, buildLine, buildSkids } from './world.js';
 
 const $ = id => document.getElementById(id), clamp = (x, a, b) => x < a ? a : x > b ? b : x, DT = 1 / 240;
 const COL = [[.13, .86, .32], [1, .58, .04], [1, .13, .1]], GREY = [.55, .56, .6];
@@ -17,8 +17,9 @@ const renderer = new THREE.WebGLRenderer({ canvas: $('gl'), antialias: true, pow
 const scene = new THREE.Scene(), cam = new THREE.PerspectiveCamera(58, 1, .1, 900);
 scene.background = new THREE.Color(0xa9cbe6); scene.fog = new THREE.Fog(0xb9d3e6, 90, 420);
 scene.add(new THREE.HemisphereLight(0xdcecff, 0x7a8250, 2.1)); const sun = new THREE.DirectionalLight(0xfff0d0, 2.2); sun.position.set(-60, 90, 40); scene.add(sun);
+const wantRot = () => touchDev && innerHeight > innerWidth && state !== 'gate' && state !== 'login';
 function fit() {
-  const w = innerWidth, h = innerHeight; rot = touchDev && h > w && state !== 'gate'; app.classList.toggle('rot', rot);
+  const w = innerWidth, h = innerHeight; rot = wantRot(); app.classList.toggle('rot', rot);
   VW = rot ? h : w; VH = rot ? w : h; app.style.width = VW + 'px'; app.style.height = VH + 'px';
   app.classList.toggle('low', VH < 350); app.classList.toggle('tight', VH < 410);
   renderer.setPixelRatio(Math.min(devicePixelRatio || 1, 2)); renderer.setSize(VW, VH, false); cam.aspect = VW / VH; cam.updateProjectionMatrix(); if (state === 'debrief') drawDebrief();
@@ -27,7 +28,7 @@ const local = t => rot ? [t.clientY, innerWidth - t.clientX] : [t.clientX, t.cli
 
 // ---------- Circuit ----------
 let T, L, corners, ref, world, lineMesh, best, state = 'gate', demo = false, players = [], me = null;
-const kart = buildKart(), ghost = buildKart(0x2f7bff); scene.add(kart, ghost); ghost.visible = false;
+const kart = buildKart(), ghost = buildKart(0x2f7bff); const skids = buildSkids(), lastR = [new THREE.Vector3(), new THREE.Vector3()]; scene.add(kart, ghost, skids); ghost.visible = false;
 const bestKey = p => `best.${p.id}.${cfg.track}.${cfg.rev}`;
 // les records d'avant le choix du joueur vont au dernier de la liste
 const bestOf = p => { const b = store.get(bestKey(p), null) || (p === players[players.length - 1] ? store.get(`best.${cfg.track}.${cfg.rev}`, null) : null); return b && b.t && b.t.length === T.N ? b : null; };
@@ -62,6 +63,7 @@ function tick() {
   P.stepKart(car, dem, DT, surf);
   loc = P.locate(T, car.x, car.y, hint); const hit = P.collide(T, car, loc); if (hit > 1.2) thump(hit);
   surf = P.surfaceAt(T, loc); if (lapOn) lapT += DT;
+  if (state === 'run' && !demo) { let e = car.psi - Math.atan2(T.ty[loc.i], T.tx[loc.i]); if (Math.cos(e) < -.2 && Math.hypot(car.u, car.w) < 2.5) { if (++stuck === 200) toast('Tête-à-queue : touche la flèche ronde pour repartir', 3500); } else stuck = 0; }
   if (surf.out > .75) { offT += DT; if (offT > .12 && valid && lapOn) { valid = false; if (!demo && state === 'run') toast('Hors piste : ce tour ne compte pas', 1800); } } else offT = 0;
   if (loc.i !== hint) {
     const fwd = (loc.i - hint + T.N) % T.N < T.N / 2, V = Math.hypot(car.u, car.w);
@@ -77,8 +79,8 @@ function lapDone() {
   const over = clamp(loc.s / Math.max(2, car.u), 0, DT);
   if (lapOn && rec.full >= T.N - 4) {
     rec.time = lapT - over; if (state === 'run' && !demo) {
-      const time = rec.time, pr = valid && (!best || time < best.time), d = C.debrief(T, L, corners, rec, ref), w = d.slice().sort((a, b) => b.lost - a.lost)[0];
-      lastRec = rec; lastDebrief = { d, time, valid, pr, line: Math.round(100 * lineHit / Math.max(1, lineTot)), n: ++lapNo }; laps.push({ time, valid });
+      const time = rec.time, pr = valid && (!best || time < best.time), tb = trackBest(), tr = pr && (!tb || time < tb.time), d = C.debrief(T, L, corners, rec, ref), w = d.slice().sort((a, b) => b.lost - a.lost)[0];
+      lastRec = rec; lastDebrief = { d, time, valid, pr, tr, line: Math.round(100 * lineHit / Math.max(1, lineTot)), n: ++lapNo }; laps.push({ time, valid });
       if (pr) { best = rec; const q = a => Array.from(a, v => +v.toFixed(3)); store.set(bestKey(me), { time, t: q(rec.t), v: q(rec.v), n: q(rec.n), thr: q(rec.thr), brk: q(rec.brk), st: q(rec.st) }); }
       lapCard(lastDebrief, w);
     }
@@ -94,10 +96,11 @@ function camera(dt) {
   const z = zAt(loc.i, loc.f), v = Math.hypot(car.u, car.w);
   if (state === 'menu') { orbit += dt * .05; cam.fov = 46; cam.updateProjectionMatrix(); const a = -1.2 + Math.sin(orbit) * .35, d = 128; cam.position.set(Math.cos(a) * d * .55 - 2, 92, -Math.sin(a) * d * .8); cam.up.set(0, 1, 0); cam.setViewOffset(VW, VH, -VW * .2, 0, VW, VH); cam.lookAt(0, 0, 2); return; }
   cam.clearViewOffset();
+  if (window.__cam) { const [dx, dy, dz] = window.__cam; cam.fov = 40; cam.up.set(0, 1, 0); { const c = Math.cos(car.psi), s = Math.sin(car.psi); cam.position.set(car.x + c * dx - s * dz, z + dy, -(car.y + s * dx + c * dz)); } cam.lookAt(car.x, z + .35, -car.y); cam.updateProjectionMatrix(); return; }
   const slip = Math.atan2(car.w, Math.max(3, car.u)); let e = car.psi + slip * .6 + car.r * .09 - camYaw; e = Math.atan2(Math.sin(e), Math.cos(e)); camYaw += e * Math.min(1, dt * 7.5);
   if (cfg.view === 'top') { cam.fov = 50; cam.up.set(Math.cos(camYaw), 0, -Math.sin(camYaw)); cam.position.set(car.x + Math.cos(camYaw) * 6, z + 30, -(car.y + Math.sin(camYaw) * 6)); cam.lookAt(cam.position.x, 0, cam.position.z); }
   else if (cfg.view === 'helmet') { cam.up.set(0, 1, 0); cam.fov = 70; const c = Math.cos(car.psi), s = Math.sin(car.psi), a = car.psi + clamp(car.r * .22, -.4, .4); cam.position.set(car.x - c * .26, z + 1.02, -(car.y - s * .26)); cam.lookAt(cam.position.x + Math.cos(a) * 10, z - .7 + zLook(10) * .5, cam.position.z - Math.sin(a) * 10); }
-  else { cam.up.set(0, 1, 0); cam.fov = 58 + v * .35; const c = Math.cos(camYaw), s = Math.sin(camYaw), zb = zAt((loc.i - 4 + T.N) % T.N, 0); camP.set(car.x - c * 3.7, Math.max(z, zb * .6 + z * .4) + 2.15, -(car.y - s * 3.7)); cam.position.copy(camP); look.set(car.x + c * 6.5, z + .15 + zLook(8) * .5, -(car.y + s * 6.5)); cam.lookAt(look); }
+  else { cam.up.set(0, 1, 0); cam.fov = 58 + v * .35; const c = Math.cos(camYaw), s = Math.sin(camYaw), zb = zAt((loc.i - 4 + T.N) % T.N, 0); camP.set(car.x - c * 3.4, Math.max(z, zb * .6 + z * .4) + 2.15, -(car.y - s * 3.7)); cam.position.copy(camP); look.set(car.x + c * 6.5, z + .15 + zLook(8) * .5, -(car.y + s * 6.5)); cam.lookAt(look); }
   cam.updateProjectionMatrix();
 }
 const zLook = d => T.z[(loc.i + d) % T.N] - T.z[loc.i];
@@ -137,11 +140,11 @@ function hud() {
   $('pg').style.setProperty('--f', dem.brk > .05 ? 0 : dem.thr); $('pb').style.setProperty('--f', dem.brk); if (demo) $('knob').style.transform = `translateX(${-dem.steer * 52}px)`;
   if (++hudN % 4) return; minimap(); txt('time', lapOn ? fmt(lapT) : '0,00');
   const R = cfg.mode === 'race' && best && !demo ? best : ref, d = $('delta'); if (lapOn && lapT > .5 && !demo) { const x = lapT - R.t[loc.i]; txt('delta', sgn(x)); d.className = x <= 0 ? 'good' : 'bad'; } else { txt('delta', demo ? 'Démo' : ' '); d.className = ''; }
-  txt('ref', (R === ref ? 'Idéal ' : 'Record ') + fmt(R.time)); txt('best', best ? 'Record ' + fmt(best.time) : 'Pas encore de record');
+  txt('ref', (R === ref ? 'Idéal ' : 'Cible ') + fmt(R.time)); txt('best', best ? 'Toi ' + fmt(best.time) : 'Toi –'); if (!(hudN % 60) || !$('trk')._t) { const tb = trackBest(); txt('trk', tb ? `Piste ${fmt(tb.time)} ${tb.p.name}` : 'Piste –'); }
 }
 let toastT = 0; function toast(s, ms) { $('toast').textContent = s; $('toast').classList.add('on'); clearTimeout(toastT); toastT = setTimeout(() => $('toast').classList.remove('on'), ms); }
 let cardT = 0; function lapCard(q, w) {
-  $('lcTime').textContent = fmt(q.time); $('lcD').textContent = q.valid ? sgn(q.time - ref.time) + ' s sur l\'idéal' : 'Tour non compté'; $('lcM').textContent = q.pr ? 'Nouveau record' : medal(q.time) && q.valid ? medal(q.time) : ''; $('lcTip').textContent = w && w.lost > .06 ? `${w.c.name} (${sgn(w.lost)} s) : ${w.tip}` : `Tour parfait ou presque. Bravo ${me.name} !`;
+  $('lcTime').textContent = fmt(q.time); $('lcD').textContent = q.valid ? sgn(q.time - ref.time) + ' s sur l\'idéal' : 'Tour non compté'; $('lcM').textContent = q.tr ? 'Record de la piste !' : q.pr ? 'Record personnel' : medal(q.time) && q.valid ? medal(q.time) : ''; $('lcTip').textContent = w && w.lost > .06 ? `${w.c.name} (${sgn(w.lost)} s) : ${w.tip}` : `Tour parfait ou presque. Bravo ${me.name} !`;
   $('lap').classList.add('on'); clearTimeout(cardT); cardT = setTimeout(() => $('lap').classList.remove('on'), 6500); beep(q.pr);
 }
 
@@ -159,11 +162,12 @@ function drawDebrief() {
 
 // ---------- Menus ----------
 function ui() {
-  app.dataset.s = state; app.classList.toggle('demo', demo); for (const [id, s] of [['gate', 'gate'], ['players', 'players'], ['menu', 'menu'], ['pause', 'pause'], ['debrief', 'debrief'], ['help', 'help']]) $(id).hidden = state !== s; $('hud').hidden = state !== 'run' && state !== 'pause';
+  if (wantRot() !== rot) fit();
+  app.dataset.s = state; app.classList.toggle('demo', demo); for (const [id, s] of [['gate', 'gate'], ['players', 'players'], ['login', 'login'], ['board', 'board'], ['menu', 'menu'], ['pause', 'pause'], ['debrief', 'debrief'], ['help', 'help']]) $(id).hidden = state !== s; $('hud').hidden = state !== 'run' && state !== 'pause';
   $('lap').classList.remove('on'); if (state !== 'run') { $('toast').classList.remove('on'); inp.steer = inp.thr = inp.brk = 0; touches.clear(); $('knob').style.transform = ''; }
   $('toDb').disabled = !lastDebrief; kart.cockpit(cfg.view === 'helmet' && state !== 'menu'); document.querySelectorAll('[data-k]').forEach(b => b.setAttribute('aria-pressed', String(cfg[b.dataset.k]) === b.dataset.v)); if (state === 'debrief') drawDebrief(); if (engine) engine.master.gain.setTargetAtTime(state === 'run' && +cfg.sound ? .5 : 0, engine.ctx.currentTime, .05);
 }
-function menuTexts() { $('mInfo').textContent = `${Math.round(T.L)} m, ${corners.length} virages, un pont. Tour idéal ${fmt(ref.time)} s.`; $('mBest').textContent = best ? `Record de ${me.name} : ${fmt(best.time)} s` : 'Aucun record dans ce sens.'; }
+function menuTexts() { $('mInfo').textContent = `${Math.round(T.L)} m, ${corners.length} virages, un pont. Tour idéal ${fmt(ref.time)} s.`; $('mBest').textContent = (best ? `Toi : ${fmt(best.time)} s. ` : 'Pas encore de temps. ') + (me && trackBest() ? `Piste : ${fmt(trackBest().time)} s (${trackBest().p.name}).` : ''); }
 
 // ---------- Mot de passe et joueurs ----------
 // Noms et photos sont chiffrés : le bon mot de passe est celui qui les déchiffre.
@@ -176,25 +180,48 @@ async function unlock(pw) {
 async function enter(pw, auto) {
   const m = $('gMsg'), b = $('gGo'); pw = pw.trim().toLowerCase(); if (!pw) return; b.disabled = true; m.textContent = 'Vérification…';
   try {
-    if (await unlock(pw)) { store.set('pass', pw); $('pw').blur(); m.textContent = ''; state = 'players'; scrollTo(0, 0); fit(); drawPlayers(); ui(); }
+    if (await unlock(pw)) { store.set('pass', pw); $('pw').blur(); m.textContent = ''; scrollTo(0, 0); const p = players.find(p => p.id === store.get('session', '')); if (p) pick(p); else { state = 'players'; drawPlayers(); ui(); } }
     else { m.textContent = auto ? '' : 'Ce n\'est pas le bon mot de passe.'; if (!auto) $('pw').select(); }
   } catch { m.textContent = crypto.subtle ? 'Connexion impossible. Réessaie.' : 'Ouvre le jeu avec une adresse en https.'; }
   b.disabled = false;
 }
 $('gate').addEventListener('submit', e => { e.preventDefault(); enter($('pw').value); });
 function drawPlayers() {
-  $('pList').replaceChildren(...players.map((p, i) => { const b = document.createElement('button'), im = new Image(), n = document.createElement('i'), h = document.createElement('b'), k = document.createElement('span'), t = document.createElement('span'), r = bestOf(p), w = document.createElement('div'); b.dataset.p = i; b.style.setProperty('--c', p.color); im.src = p.src; im.alt = ''; n.textContent = p.num; w.append(im, n); h.textContent = p.name; k.textContent = p.nick; t.className = 'rec'; t.textContent = r ? fmt(r.time) + ' s' : 'Pas de temps'; b.append(w, h, k, t); b.setAttribute('aria-pressed', String(cfg.player === p.id)); return b; }));
+  $('pList').replaceChildren(...players.map((p, i) => { const b = document.createElement('button'), im = new Image(), n = document.createElement('i'), h = document.createElement('b'), k = document.createElement('span'), t = document.createElement('span'), r = bestOf(p), w = document.createElement('div'); b.dataset.p = i; b.style.setProperty('--c', p.color); im.src = p.src; im.alt = ''; n.textContent = p.num; w.append(im, n); h.textContent = p.name; k.textContent = p.nick; t.className = 'rec'; t.textContent = r ? fmt(r.time) + ' s' : store.get('acct.' + p.id, 0) ? 'Pas de temps' : 'Nouveau'; b.append(w, h, k, t); b.setAttribute('aria-pressed', String(cfg.player === p.id)); return b; }));
+}
+// ---------- Comptes : un prénom (le joueur choisi) et un petit mot de passe ----------
+// Pour l'instant comptes et records restent sur cet appareil.
+const b64 = u => btoa(String.fromCharCode(...new Uint8Array(u)));
+async function pwHash(pw, salt) { const S = crypto.subtle; return b64(await S.deriveBits({ name: 'PBKDF2', hash: 'SHA-256', salt: bytes(salt), iterations: 100000 }, await S.importKey('raw', new TextEncoder().encode(pw), 'PBKDF2', false, ['deriveBits']), 256)); }
+let logP = null;
+function choose(p) {
+  if (store.get('session', '') === p.id) return pick(p);
+  logP = p; const a = store.get('acct.' + p.id, null); $('lgImg').src = p.src; $('lgImg').style.borderColor = p.color; $('lgName').textContent = p.name; $('lgTxt').textContent = a ? 'Entre ton mot de passe.' : 'Première fois : choisis un petit mot de passe (4 caractères ou plus). Il protège tes records.'; $('lgMsg').textContent = ''; $('lgPw').value = ''; $('lgPw').autocomplete = a ? 'off' : 'new-password';
+  state = 'login'; ui(); if (!touchDev) $('lgPw').focus();
+}
+$('login').addEventListener('submit', async e => {
+  e.preventDefault(); const p = logP, pw = $('lgPw').value, m = $('lgMsg'), a = store.get('acct.' + p.id, null);
+  if (pw.length < 4) { m.textContent = 'Il faut au moins 4 caractères.'; return; }
+  if (a) { if (await pwHash(pw, a.s) !== a.h) { m.textContent = 'Ce n\'est pas le bon mot de passe.'; $('lgPw').select(); return; } }
+  else { const s = b64(crypto.getRandomValues(new Uint8Array(12))); store.set('acct.' + p.id, { s, h: await pwHash(pw, s) }); }
+  store.set('session', p.id); $('lgPw').value = ''; $('lgPw').blur(); scrollTo(0, 0); pick(p);
+});
+const trackBest = () => { let o = null; for (const p of players) { const b = bestOf(p); if (b && (!o || b.time < o.time)) o = { p, time: b.time }; } return o; };
+function drawBoard() {
+  const rows = players.map(p => ({ p, b: bestOf(p) })).sort((a, b) => (a.b ? a.b.time : 1e9) - (b.b ? b.b.time : 1e9)), top = rows[0].b;
+  $('bdSub').textContent = `${TRACKS[cfg.track].name}, départ vers la ${cfg.rev ? 'droite' : 'gauche'}. Idéal ${fmt(ref.time)} s. Records de cet appareil.`;
+  $('bdList').replaceChildren(...rows.map(({ p, b }, i) => { const li = document.createElement('li'), n = document.createElement('i'), im = new Image(), h = document.createElement('b'), t = document.createElement('span'), g = document.createElement('small'); n.textContent = b ? i + 1 : '–'; im.src = p.src; im.alt = ''; im.style.borderColor = p.color; h.textContent = p.name; t.textContent = b ? fmt(b.time) + ' s' : 'Pas de temps'; g.textContent = b ? (i ? sgn(b.time - top.time) : 'Record de la piste') : ''; if (p === me) li.className = 'me'; li.append(n, im, h, g, t); return li; }));
 }
 function pick(p) {
-  me = p; cfg.player = p.id; save(); best = bestOf(p); kart.paint(p.color, p.helmet, p.num); for (const id of ['whoImg', 'hudImg']) { $(id).src = p.src; $(id).style.borderColor = p.color; } $('whoName').textContent = p.name;
+  me = p; cfg.player = p.id; save(); best = bestOf(p); kart.paint(p.color, p.helmet, p.num, p.src); for (const id of ['whoImg', 'hudImg']) { $(id).src = p.src; $(id).style.borderColor = p.color; } $('whoName').textContent = p.name;
   demo = false; state = 'menu'; spawn(); menuTexts(); ui();
 }
 let back = 'menu';
 document.addEventListener('click', e => {
   const b = e.target.closest('button'); if (!b) return; initAudio();
-  if (b.dataset.p) { pick(players[+b.dataset.p]); return; }
+  if (b.dataset.p) { choose(players[+b.dataset.p]); return; }
   if (b.dataset.k) { const k = b.dataset.k, v = b.dataset.v, num = typeof cfg[k] === 'number'; cfg[k] = num ? +v : v; save(); if (k === 'rev' || k === 'track') loadTrack(); ui(); return; }
-  const f = { go: () => start(false), demo: () => start(true), pauseB: () => { state = 'pause'; ui(); }, resume: () => { state = 'run'; ui(); }, again: () => { const d = demo; start(d); }, quit: () => { state = 'menu'; demo = false; spawn(); menuTexts(); ui(); }, toDb: () => { back = 'pause'; state = 'debrief'; ui(); }, lap: () => { back = 'run'; state = 'debrief'; ui(); }, dbClose: () => { state = back === 'run' ? 'run' : 'pause'; ui(); }, dbQuit: () => f.quit(), who: () => { state = 'players'; drawPlayers(); ui(); }, howB: () => { back = 'menu'; state = 'help'; ui(); }, hClose: () => { state = 'menu'; ui(); }, viewB: () => { const o = ['chase', 'helmet', 'top']; cfg.view = o[(o.indexOf(cfg.view) + 1) % 3]; save(); ui(); }, resetB: () => { spawn((hint - 6 + T.N) % T.N); toast('Remis en piste : le chrono repart à la ligne', 1800); } }; f[b.id]?.();
+  const f = { go: () => start(false), demo: () => start(true), pauseB: () => { state = 'pause'; ui(); }, resume: () => { state = 'run'; ui(); }, again: () => { const d = demo; start(d); }, quit: () => { state = 'menu'; demo = false; spawn(); menuTexts(); ui(); }, toDb: () => { back = 'pause'; state = 'debrief'; ui(); }, lap: () => { back = 'run'; state = 'debrief'; ui(); }, dbClose: () => { state = back === 'run' ? 'run' : 'pause'; ui(); }, dbQuit: () => f.quit(), boardB: () => { state = 'board'; drawBoard(); ui(); }, bdClose: () => { state = 'menu'; ui(); }, lgBack: () => { state = 'players'; drawPlayers(); ui(); }, who: () => { state = 'players'; drawPlayers(); ui(); }, howB: () => { back = 'menu'; state = 'help'; ui(); }, hClose: () => { state = 'menu'; ui(); }, viewB: () => { const o = ['chase', 'helmet', 'top']; cfg.view = o[(o.indexOf(cfg.view) + 1) % 3]; save(); ui(); }, resetB: () => { spawn((hint - 6 + T.N) % T.N); toast('Remis en piste : le chrono repart à la ligne', 1800); } }; f[b.id]?.();
 });
 
 // ---------- Commandes tactiles ----------
@@ -215,7 +242,7 @@ app.addEventListener('touchmove', e => { if (state !== 'run') { if (!e.target.cl
 for (const n of ['touchend', 'touchcancel']) app.addEventListener(n, e => { for (const t of e.changedTouches) up(t.identifier); if (state === 'run' && !inUi(e.target)) e.preventDefault(); }, opt);
 app.addEventListener('mousedown', e => { if (state === 'run' && !demo && !inUi(e.target)) down('m', ...local(e)); }); addEventListener('mousemove', e => move('m', ...local(e))); addEventListener('mouseup', () => up('m'));
 for (const n of ['gesturestart', 'dblclick', 'contextmenu']) document.addEventListener(n, e => e.preventDefault(), opt);
-addEventListener('keydown', e => { if (state === 'gate') return; if (e.code === 'Escape' && state === 'run') { state = 'pause'; ui(); } if (/Arrow|Space/.test(e.code) && state === 'run') e.preventDefault(); keys[e.code] = 1; }); addEventListener('keyup', e => { keys[e.code] = 0; });
+addEventListener('keydown', e => { if (state === 'gate' || state === 'login') return; if (e.code === 'Escape' && state === 'run') { state = 'pause'; ui(); } if (/Arrow|Space/.test(e.code) && state === 'run') e.preventDefault(); keys[e.code] = 1; }); addEventListener('keyup', e => { keys[e.code] = 0; });
 document.addEventListener('visibilitychange', () => { if (document.hidden && state === 'run') { state = 'pause'; ui(); } });
 
 // ---------- Son ----------
@@ -229,7 +256,7 @@ function initAudio() {
     engine = { ctx, master, o1, o2, lp, eg, bp, ng }; ctx.resume?.().catch(() => { });
   } catch { engine = null; }
 }
-function sound() { if (!engine || state !== 'run') return; const t = engine.ctx.currentTime, f = (28 + car.u * 4.1) * (me?.pitch || 1); engine.o1.frequency.setTargetAtTime(f * 2, t, .04); engine.o2.frequency.setTargetAtTime(f, t, .04); engine.lp.frequency.setTargetAtTime(260 + dem.thr * 650 + car.u * 18, t, .05); engine.eg.gain.setTargetAtTime(.1 + dem.thr * .09, t, .05); const g = surf.out > .1, q = clamp(Math.max(car.slide * .5, car.over * .7), 0, 1) * clamp(car.u / 6, 0, 1); engine.bp.frequency.setTargetAtTime(g ? 320 : 950, t, .05); engine.ng.gain.setTargetAtTime(g ? .3 * clamp(car.u / 8, 0, 1) : q * .28, t, .05); }
+function sound() { if (!engine || state !== 'run') return; const t = engine.ctx.currentTime, f = car.rpm / 60 * (me?.pitch || 1); engine.o1.frequency.setTargetAtTime(f * 2, t, .04); engine.o2.frequency.setTargetAtTime(f, t, .04); engine.lp.frequency.setTargetAtTime(240 + dem.thr * 700 + car.rpm * .09, t, .05); engine.eg.gain.setTargetAtTime(.1 + dem.thr * .09, t, .05); const g = surf.out > .1, q = clamp(Math.max(car.slide * .6, car.over * .45), 0, 1) * clamp(Math.hypot(car.u, car.w) / 6, 0, 1); engine.bp.frequency.setTargetAtTime(g ? 320 : 950, t, .05); engine.ng.gain.setTargetAtTime(g ? .3 * clamp(car.u / 8, 0, 1) : q * .28, t, .05); }
 function blip(f, d, g, type = 'sine', w = 0) { if (!engine || !+cfg.sound) return; const c = engine.ctx, o = c.createOscillator(), a = c.createGain(), t = c.currentTime + w; o.type = type; o.frequency.setValueAtTime(f, t); a.gain.setValueAtTime(g, t); a.gain.exponentialRampToValueAtTime(.001, t + d); o.connect(a); a.connect(c.destination); o.start(t); o.stop(t + d); }
 let lastThump = 0; function thump(v) { const n = performance.now(); if (n - lastThump < 200 || state !== 'run') return; lastThump = n; blip(70, .22, clamp(v * .08, .05, .4), 'triangle'); } const beep = pr => { blip(660, .12, .12); if (pr) { blip(880, .14, .12, 'sine', .12); blip(1320, .3, .12, 'sine', .24); } };
 
@@ -240,6 +267,7 @@ function frame(now) {
   if (state === 'run' || state === 'menu') { acc += dt; while (acc >= DT) { tick(); acc -= DT; if (state !== 'run' && state !== 'menu') break; } }
   else if (state !== 'pause') return;
   const z = zAt(loc.i, loc.f), slope = (T.z[(loc.i + 1) % T.N] - T.z[(loc.i + T.N - 1) % T.N]) / (2 * T.ds); kart.pose(car, z + .02 + (surf.out > 0 ? Math.random() * .02 : 0), Math.atan(slope), state === 'run' || state === 'menu' ? dt : 0);
+  kart.updateMatrixWorld(); for (const k of [0, 1]) { const p = kart.rear(k ? 1 : -1); if (state === 'run' && surf.out < 0 && (car.lock || car.slide > .25) && Math.hypot(car.u, car.w) > 3) skids.mark(lastR[k], p); lastR[k].copy(p); }
   paint(); ghostPose(lapT); camera(dt); if (state === 'run' || state === 'pause') hud(); sound(); renderer.render(scene, cam);
 }
 window.__game = { get s() { return { state, lapT, lapNo, laps, v: car.u, i: loc.i, n: loc.n, out: surf.out, slide: car.slide, best: best?.time, ref: ref.time, corners, lastDebrief, calls: renderer.info.render, inp, dem, rot, VW, VH }; }, tick(n) { for (let q = 0; q < n; q++) tick(); }, bot(sc, n) { const o = L.v; const f = L.v.map(v => v * sc); for (let q = 0; q < n && state === 'run'; q++) { L.v = f; const a = P.autopilot(T, L, car, loc); L.v = o; Object.assign(inp, a); tick(); } Object.assign(inp, { steer: 0, thr: 0, brk: 0 }); } };

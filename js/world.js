@@ -123,28 +123,96 @@ export function buildWorld(T, line, corners) {
   return { root, marks };
 }
 
+// Kart de location type Sodi SR4 : protection périphérique, pontons, carénage avant,
+// baquet, moteur Honda à droite, essieu arrière rigide, pilote animé.
 export function buildKart(ghost) {
-  const g = new THREE.Group(), M = (c, o) => ghost ? new THREE.MeshLambertMaterial({ color: ghost, transparent: true, opacity: .28, depthWrite: false }) : lam(c, o);
-  const red = M(0xd6281f), hel = M(0xd6281f), blk = M(0x1c1d21), wht = M(0xf2f1ec), gry = M(0x7d8087), rub = M(0x121214);
-  const B = (w, h, d, x, y, z, m, r) => { const o = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), m); o.position.set(x, y, z); if (r) o.rotation.z = r; g.add(o); return o; };
-  B(1.5, .05, .6, 0, .1, 0, gry); B(.34, .2, 1.16, .84, .2, 0, blk); B(.3, .2, .62, .74, .33, 0, red, -.35); B(.95, .2, .2, .02, .2, .56, red); B(.95, .2, .2, .02, .2, -.56, red); B(.2, .22, 1.2, -.9, .2, 0, blk); B(.22, .08, .34, .55, .5, 0, wht, .9);
-  B(.42, .3, .3, -.42, .3, -.42, gry); B(.12, .5, .44, -.42, .42, 0, blk, .25); B(.4, .08, .42, -.22, .2, 0, blk);
+  const g = new THREE.Group(), body = new THREE.Group(); g.add(body);
+  const gm = ghost && new THREE.MeshLambertMaterial({ color: ghost, transparent: true, opacity: .28, depthWrite: false });
+  const M = (c, shine) => gm || (shine ? new THREE.MeshPhongMaterial({ color: c, shininess: shine, specular: 0x555555 }) : lam(c));
+  const paintM = M(0xd6281f, 70), helm = M(0xd6281f, 90), blk = M(0x17181b, 12), rub = M(0x101012), steel = M(0x9a9da3, 80), dark = M(0x2a2c31, 20), suit = M(0x2b2f3a), glove = M(0x111113), wht = M(0xf2f1ec, 30), hred = M(0xb3201a, 40);
+  const two = m => { if (!gm) m.side = THREE.DoubleSide; return m; };
+  const add = (geo, m, x, y, z, rz = 0, p = body) => { const o = new THREE.Mesh(geo, m); o.position.set(x, y, z); o.rotation.z = rz; p.add(o); return o; };
+  const rr = (w, d, r) => { const s = new THREE.Shape(), x = w / 2, y = d / 2; s.moveTo(-x + r, -y); s.lineTo(x - r, -y); s.quadraticCurveTo(x, -y, x, -y + r); s.lineTo(x, y - r); s.quadraticCurveTo(x, y, x - r, y); s.lineTo(-x + r, y); s.quadraticCurveTo(-x, y, -x, y - r); s.lineTo(-x, -y + r); s.quadraticCurveTo(-x, -y, -x + r, -y); return s; };
+  const slab = (w, d, h, r, bev = .014, hole) => { const sh = rr(w, d, r); if (hole) sh.holes.push(hole); const q = new THREE.ExtrudeGeometry(sh, { depth: h, bevelEnabled: true, bevelSize: bev, bevelThickness: bev, bevelSegments: 2, curveSegments: 5 }); q.rotateX(-Math.PI / 2); return q; };
+  const box = (w, h, d) => new THREE.BoxGeometry(w, h, d), cyl = (r, l, n = 12) => new THREE.CylinderGeometry(r, r, l, n);
+  // châssis et carrosserie
+  add(slab(1.9, 1.32, .09, .3, .02, rr(1.7, 1.12, .2)), blk, 0, .1, 0);            // protection périphérique
+  add(slab(1.02, .5, .015, .05, .004), dark, .06, .075, 0);                        // plancher
+  for (const z of [-.3, .3]) { const t = add(cyl(.016, 1.5, 8), steel, -.02, .09, z); t.rotation.z = Math.PI / 2; }
+  add(slab(.4, .6, .1, .17, .02), paintM, .76, .13, 0);                            // carénage avant
+  add(slab(.26, .36, .07, .12, .02), paintM, .7, .25, 0);
+  const panel = add(slab(.05, .3, .3, .02, .012), paintM, .5, .17, 0, -.5);        // face avant sous le volant
+  for (const z of [-.47, .47]) add(slab(.58, .16, .13, .07, .02), paintM, -.02, .12, z); // pontons
+  add(slab(.34, .36, .04, .1, .012), blk, -.2, .12, 0);                            // baquet
+  const back = add(new THREE.CylinderGeometry(.2, .19, .4, 14, 1, true, Math.PI, Math.PI), two(M(0x17181b, 12)), -.26, .33, 0, .14);
+  // moteur Honda, à droite du pilote
+  add(box(.24, .2, .2), steel, -.34, .25, .38); add(box(.25, .07, .2), wht, -.34, .39, .38); add(box(.05, .19, .19), hred, -.34, .25, .49); add(box(.1, .1, .1), blk, -.2, .34, .4);
+  { const e = add(cyl(.045, .22, 10), dark, -.58, .3, .34); e.rotation.z = Math.PI / 2; }
+  { const e = add(cyl(.02, 1.02, 8), steel, -.53, .14, 0); e.rotation.x = Math.PI / 2; const d1 = add(cyl(.09, .012, 16), steel, -.53, .14, -.2), d2 = add(cyl(.085, .014, 16), M(0xc9a23a, 60), -.53, .14, .22); d1.rotation.x = d2.rotation.x = Math.PI / 2; }
+  add(box(.06, .09, .02), steel, .72, .2, .1, -.5); add(box(.06, .09, .02), steel, .72, .2, -.1, -.5);
+  // volant
+  const col = new THREE.Group(), tilt = new THREE.Group(), sw = new THREE.Group(); col.position.set(.27, .56, 0); col.rotation.y = Math.PI / 2; tilt.rotation.x = -.75; sw.rotation.order = 'ZXY';
+  sw.add(new THREE.Mesh(new THREE.TorusGeometry(.15, .02, 8, 22), blk), new THREE.Mesh(box(.28, .035, .015), steel), new THREE.Mesh(box(.035, .14, .015), steel)); sw.children[2].position.y = -.07;
+  const shaft = new THREE.Mesh(cyl(.014, .5, 6), steel); shaft.rotation.x = Math.PI / 2; shaft.position.z = -.25; tilt.add(sw, shaft); col.add(tilt); body.add(col);
   // pilote
-  const body = B(.28, .52, .42, -.24, .52, 0, wht, .22), head = new THREE.Group(), hm = new THREE.Mesh(new THREE.SphereGeometry(.17, 16, 12), hel), vis = new THREE.Mesh(new THREE.SphereGeometry(.172, 14, 8, -.75, 1.5, 1.2, .55), blk); vis.rotation.y = Math.PI; vis.scale.setScalar(1.01); head.add(hm, vis); head.position.set(-.22, .95, 0); g.add(head);
-  B(.62, .13, .14, .22, .3, .15, blk, -.1); B(.62, .13, .14, .22, .3, -.15, blk, -.1);
-  const arms = [B(.44, .09, .09, .02, .6, .23, wht, -.25), B(.44, .09, .09, .02, .6, -.23, wht, -.25)];
-  const sw = new THREE.Group(), ring = new THREE.Mesh(new THREE.TorusGeometry(.15, .018, 8, 22), blk), bar = new THREE.Mesh(new THREE.BoxGeometry(.28, .03, .02), red); sw.add(ring, bar); const col = new THREE.Group(); col.position.set(.26, .56, 0); col.rotation.set(0, Math.PI / 2, 0); sw.rotation.order = 'ZXY'; const tilt = new THREE.Group(); tilt.rotation.x = -.75; tilt.add(sw); col.add(tilt); g.add(col);
-  const wh = (x, z, w) => { const p = new THREE.Group(), o = new THREE.Mesh(new THREE.CylinderGeometry(.135, .135, w, 18), rub), h = new THREE.Mesh(new THREE.CylinderGeometry(.07, .07, w + .01, 8), gry); o.rotation.x = h.rotation.x = Math.PI / 2; const s = new THREE.Group(); s.add(o, h); p.add(s); p.position.set(x, .135, z); p.spin = s; g.add(p); return p; };
-  const fr = [wh(.53, .5, .13), wh(.53, -.5, .13)], re = [wh(-.54, .52, .2), wh(-.54, -.52, .2)];
-  if (!ghost) { const c = document.createElement('canvas'); c.width = c.height = 64; const x = c.getContext('2d'), r = x.createRadialGradient(32, 32, 6, 32, 32, 32); r.addColorStop(0, 'rgba(0,0,0,.6)'); r.addColorStop(1, 'rgba(0,0,0,0)'); x.fillStyle = r; x.fillRect(0, 0, 64, 64); const s = new THREE.Mesh(new THREE.PlaneGeometry(2.7, 2), new THREE.MeshBasicMaterial({ map: new THREE.CanvasTexture(c), transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -6, polygonOffsetUnits: -6 })); s.rotation.x = -Math.PI / 2; s.position.y = .035; g.add(s); }
-  g.pose = (c, z, pitch, dt) => { g.position.set(c.x, z, -c.y); g.rotation.set(0, c.psi, pitch, 'YZX'); fr.forEach(f => f.rotation.y = c.wheel); [...fr, ...re].forEach(f => f.spin.rotation.z -= c.u * dt / .135); sw.rotation.z = c.wheel * 3; };
-  if (!ghost) { // numéro sur le pare-chocs arrière et le carénage avant
-    const c = document.createElement('canvas'); c.width = c.height = 64; const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; const mt = new THREE.MeshLambertMaterial({ map: t }), P = (w, x, y, ry, rx) => { const o = new THREE.Mesh(new THREE.PlaneGeometry(w, w), mt), h = new THREE.Group(); o.rotation.x = rx; h.rotation.y = ry; h.position.set(x, y, 0); h.add(o); g.add(h); };
-    P(.24, -1.006, .2, -Math.PI / 2, 0);
-    g.paint = (c1, c2, n) => { red.color.set(c1); hel.color.set(c2); const x = c.getContext('2d'); x.fillStyle = '#fff'; x.fillRect(0, 0, 64, 64); x.fillStyle = '#17181c'; x.font = '800 46px "Barlow Semi Condensed",sans-serif'; x.textAlign = 'center'; x.textBaseline = 'middle'; x.fillText(n, 32, 35); t.needsUpdate = true; };
+  const cap = (r, l) => new THREE.CapsuleGeometry(r, l, 3, 8), torso = new THREE.Group(); torso.position.set(-.2, .2, 0); body.add(torso);
+  add(cap(.15, .22), suit, -.05, .3, 0, .2, torso);
+  for (const z of [-.11, .11]) { add(cap(.07, .3), suit, .2, .28, z * 1.2, -1.15); add(cap(.055, .32), suit, .52, .27, z * 1.5, 1.2); add(box(.2, .07, .09), glove, .68, .17, z * 1.5, .9); }
+  const head = new THREE.Group(); head.position.set(-.07, .62, 0); torso.add(head);
+  { const h = new THREE.Mesh(new THREE.SphereGeometry(.16, 18, 14), helm); h.scale.set(1.08, 1, .98); head.add(h); add(box(.1, .08, .2), helm, .1, -.1, 0, 0, head); }
+  const arms = [-1, 1].map(sd => { const a = new THREE.Mesh(cyl(.05, 1, 8), suit), h = new THREE.Mesh(new THREE.SphereGeometry(.055, 8, 6), glove); body.add(a, h); return { a, h, sh: new THREE.Vector3(-.2, .66, sd * .2), sd }; });
+  // roues
+  const tyreG = (r, hw) => { const q = new THREE.LatheGeometry([[r * .6, -hw], [r * .92, -hw], [r, -hw * .72], [r, hw * .72], [r * .92, hw], [r * .6, hw]].map(p => new THREE.Vector2(p[0], p[1])), 18); q.rotateX(Math.PI / 2); return q; };
+  const wheel = (x, z, r, hw) => { const p = new THREE.Group(), s = new THREE.Group(), rim = new THREE.Mesh(cyl(r * .62, hw * 1.9, 14), steel), hub = new THREE.Mesh(box(r * .9, r * .16, hw * 1.96), dark); rim.rotation.x = Math.PI / 2; s.add(new THREE.Mesh(tyreG(r, hw), rub), rim, hub); p.add(s); p.position.set(x, r, z); p.spin = s; body.add(p); return p; };
+  const fr = [wheel(.52, -.46, .13, .065), wheel(.52, .46, .13, .065)], re = [wheel(-.53, -.45, .14, .1), wheel(-.53, .45, .14, .1)];
+  let faceT = null, numT = null;
+  if (!ghost) {
+    const sc = document.createElement('canvas'); sc.width = sc.height = 64; { const x = sc.getContext('2d'), q = x.createRadialGradient(32, 32, 6, 32, 32, 32); q.addColorStop(0, 'rgba(0,0,0,.6)'); q.addColorStop(1, 'rgba(0,0,0,0)'); x.fillStyle = q; x.fillRect(0, 0, 64, 64); }
+    const sh = new THREE.Mesh(new THREE.PlaneGeometry(2.7, 2), new THREE.MeshBasicMaterial({ map: new THREE.CanvasTexture(sc), transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -6, polygonOffsetUnits: -6 })); sh.rotation.x = -Math.PI / 2; sh.position.y = .035; g.add(sh);
+    // visage : dans le casque et sur la plaque derrière le baquet ; numéro sur le carénage
+    const fc = document.createElement('canvas'), nc = document.createElement('canvas'); fc.width = fc.height = 256; nc.width = nc.height = 64; faceT = new THREE.CanvasTexture(fc); numT = new THREE.CanvasTexture(nc); faceT.colorSpace = numT.colorSpace = THREE.SRGBColorSpace; faceT.anisotropy = 4;
+    const fm = new THREE.MeshBasicMaterial({ map: faceT }), nm = new THREE.MeshLambertMaterial({ map: numT });
+    const f1 = new THREE.Mesh(new THREE.CircleGeometry(.118, 24), fm); f1.position.set(.128, .01, 0); f1.rotation.y = Math.PI / 2; head.add(f1);
+    const v = new THREE.Mesh(new THREE.RingGeometry(.116, .135, 24), blk); v.position.copy(f1.position); v.position.x += .001; v.rotation.y = Math.PI / 2; head.add(v);
+    const plate = new THREE.Group(); plate.position.set(-.5, .42, 0); plate.rotation.set(0, -Math.PI / 2, 0); plate.rotation.order = 'YXZ'; plate.rotation.x = -.14; body.add(plate);
+    plate.add(new THREE.Mesh(new THREE.CircleGeometry(.19, 28), paintM), new THREE.Mesh(new THREE.CircleGeometry(.168, 28), fm)); plate.children[1].position.z = .004;
+    const n1 = new THREE.Mesh(new THREE.PlaneGeometry(.2, .2), nm); n1.rotation.set(-Math.PI / 2, 0, -Math.PI / 2); n1.position.set(.7, .337, 0); body.add(n1);
+    const n2 = new THREE.Mesh(new THREE.PlaneGeometry(.17, .17), nm); n2.rotation.y = Math.PI / 2; n2.position.set(.045, .15, 0); panel.add(n2);
+    g.paint = (c1, c2, n, src) => {
+      paintM.color.set(c1); helm.color.set(c2);
+      const x = nc.getContext('2d'); x.fillStyle = '#fff'; x.fillRect(0, 0, 64, 64); x.fillStyle = '#17181c'; x.font = '800 46px "Barlow Semi Condensed",sans-serif'; x.textAlign = 'center'; x.textBaseline = 'middle'; x.fillText(n, 32, 35); numT.needsUpdate = true;
+      const im = new Image(); im.onload = () => { fc.getContext('2d').drawImage(im, 0, 0, 256, 256); faceT.needsUpdate = true; }; im.src = src;
+    };
   }
-  g.cockpit = on => { head.visible = body.visible = !on; };
+  const A = new THREE.Vector3(), B = new THREE.Vector3(), UP = new THREE.Vector3(0, 1, 0); let lean = 0, nod = 0, rollS = 0, t = 0;
+  g.pose = (c, z, pitch, dt) => {
+    const ay = c.ay || 0, ax = c.ax || 0, k = Math.min(1, dt * 8); t += dt;
+    // le châssis se tord : la roue arrière intérieure se soulève en appui
+    const roll = clamp(-ay * .0035, -.045, .045); rollS += (roll - rollS) * k; lean += (clamp(ay * .028, -.34, .34) - lean) * k; nod += (clamp(-ax * .02, -.1, .16) - nod) * k;
+    const shake = dt ? Math.sin(t * 61) * .0016 * Math.min(1, (c.u || 0) / 6) : 0;
+    g.position.set(c.x, z, -c.y); g.rotation.set(0, c.psi, pitch, 'YZX');
+    body.rotation.set(-rollS, 0, clamp(ax, -6, 3) * .003); body.position.y = Math.abs(rollS) * .5 + shake;
+    torso.rotation.set(lean * .45, 0, -nod * .5); head.rotation.set(lean * .9, clamp(c.wheel * 1.2, -.5, .5), -nod);
+    fr.forEach(f => { f.rotation.y = c.wheel; f.rotation.x = -c.wheel * .25; }); const sp = c.lock ? 0 : (c.u || 0) * dt / .14; fr.forEach(f => f.spin.rotation.z -= (c.u || 0) * dt / .13); re.forEach(f => f.spin.rotation.z -= sp);
+    const a = clamp(c.wheel * 3.2, -1.6, 1.6); sw.rotation.z = a;
+    for (const o of arms) { // les mains suivent le volant
+      A.set(-o.sd * .15, 0, 0); sw.localToWorld(A); body.worldToLocal(A); B.copy(A).sub(o.sh); const l = B.length();
+      o.h.position.copy(A); o.a.position.copy(o.sh).addScaledVector(B, .5); o.a.scale.y = l; o.a.quaternion.setFromUnitVectors(UP, B.normalize());
+    }
+  };
+  g.cockpit = on => { head.visible = !on; torso.visible = !on; back.visible = !on; };
+  g.rear = k => { const p = re[k < 0 ? 0 : 1]; return A.set(0, 0, 0).applyMatrix4(p.matrixWorld); };
   return g;
+}
+
+// Traces de gomme laissées quand l'arrière glisse ou se bloque
+export function buildSkids(n = 360) {
+  const pos = new Float32Array(n * 12), geo = new THREE.BufferGeometry(), idx = []; for (let i = 0; i < n; i++) { const k = i * 4; idx.push(k, k + 1, k + 2, k + 1, k + 3, k + 2); }
+  const at = new THREE.BufferAttribute(pos, 3); at.setUsage(THREE.DynamicDrawUsage); geo.setAttribute('position', at); geo.setIndex(idx);
+  const m = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ color: 0x0c0c0e, transparent: true, opacity: .42, depthWrite: false, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -3 })); m.frustumCulled = false; let q = 0;
+  m.mark = (a, b, w = .09) => { const dx = b.x - a.x, dz = b.z - a.z, l = Math.hypot(dx, dz); if (l < .02 || l > 2) return; const nx = -dz / l * w, nz = dx / l * w; pos.set([a.x + nx, a.y + .012, a.z + nz, a.x - nx, a.y + .012, a.z - nz, b.x + nx, b.y + .012, b.z + nz, b.x - nx, b.y + .012, b.z - nz], q * 12); q = (q + 1) % n; at.needsUpdate = true; };
+  m.clear = () => { pos.fill(0); at.needsUpdate = true; };
+  return m;
 }
 
 // Ligne de conduite colorée

@@ -22,7 +22,7 @@
     <div id="tl"><button id="pauseB" aria-label="Pause"><svg viewBox="0 0 24 24"><path d="M7 5h4v14H7zM13 5h4v14h-4z"/></svg></button><button id="viewB" aria-label="Changer de vue"><svg viewBox="0 0 24 24"><path d="M3 7h11v10H3zM15 11l6-4v10l-6-4z"/></svg></button><button id="resetB" aria-label="Remettre en piste"><svg viewBox="0 0 24 24"><path d="M12 5V1L6 6l6 5V7a5 5 0 1 1-5 5H5a7 7 0 1 0 7-7z"/></svg></button></div>
     <canvas id="map"></canvas>
     <div id="clock"><b id="time">0,00</b><span id="delta"> </span></div>
-    <img id="hudImg" alt=""><div id="refs"><span id="ref"></span><span id="best"></span></div>
+    <img id="hudImg" alt=""><div id="refs"><span id="ref"></span><span id="best"></span><span id="trk"></span></div>
     <div id="speed"><b id="spd">0</b><small>km/h</small><span id="act" data-a="0">Gaz</span></div>
     <div id="joy"><span class="ar">‹</span><span id="knob"></span><span class="ar">›</span></div>
     <div id="pedals"><div id="pb" class="ped"><span>Frein</span></div><div id="pg" class="ped"><span>Gaz</span></div></div>
@@ -42,6 +42,18 @@
     <div id="pList"></div>
   </section>
 
+  <form id="login" class="panel mid" autocomplete="off" hidden>
+    <div class="lhead"><img id="lgImg" alt=""><div><h1 id="lgName"></h1><p id="lgTxt"></p></div></div>
+    <div class="row"><input id="lgPw" type="password" aria-label="Mot de passe du compte" autocapitalize="none" autocorrect="off" spellcheck="false" enterkeyhint="go"><button id="lgGo" class="main">Valider</button></div>
+    <p id="lgMsg" role="status"></p>
+    <button type="button" id="lgBack" class="alt">Changer de joueur</button>
+  </form>
+
+  <section id="board" class="panel mid scroll" hidden>
+    <header><div><h1>Classement</h1><p id="bdSub"></p></div><button id="bdClose" class="main">Fermer</button></header>
+    <ol id="bdList"></ol>
+  </section>
+
   <section id="menu" class="panel side scroll">
     <header><h1>À la corde</h1><button id="who" aria-label="Changer de joueur"><img id="whoImg" alt=""><span id="whoName"></span></button></header>
     <p id="mInfo"></p>
@@ -49,7 +61,7 @@
     <div class="seg"><button data-k="rev" data-v="0">Départ vers la gauche</button><button data-k="rev" data-v="1">Départ vers la droite</button></div>
     <div class="seg"><button data-k="mode" data-v="learn">Ligne complète</button><button data-k="mode" data-v="brake">Freinages seuls</button><button data-k="mode" data-v="race">Sans aide</button></div>
     <div class="row"><button id="go" class="main">Rouler</button><button id="demo" class="alt">Voir la démo</button><button id="howB" class="alt">Aide</button></div>
-    <p id="mBest"></p>
+    <button id="boardB"><span id="mBest"></span><b>Classement ›</b></button>
     <p id="a2hs" hidden>Plein écran : Partager, puis Sur l'écran d'accueil.</p>
   </section>
 

@@ -41,7 +41,6 @@ h1{font-size:40px;line-height:1;font-weight:800;font-style:italic;margin:0;lette
 [data-s=pause] #hud{opacity:.35}
 @media(prefers-reduced-motion:reduce){#toast,#lap{transition:none}}
 .low .mid{gap:6px;padding:8px 14px}.low dl{gap:3px 12px}.low .mid .seg button,.low .mid .main,.low .mid .alt{min-height:38px}.tight #help{gap:6px}.tight #help h1{font-size:28px}
-.tight #mBest:has(+#a2hs:not([hidden])){display:none}
 
 /* mot de passe et joueurs */
 input{-webkit-user-select:text;user-select:text;font:inherit;font-size:20px;color:var(--ink);background:#fff;border:0;border-radius:6px;min-height:50px;padding:0 14px;width:100%;flex:2}input:focus-visible{outline:3px solid #ffd21a}
@@ -54,3 +53,11 @@ input{-webkit-user-select:text;user-select:text;font:inherit;font-size:20px;colo
 .side header{display:flex;justify-content:space-between;align-items:center;gap:10px;margin-top:auto}.side header h1{margin:0}#who{display:flex;align-items:center;gap:8px;padding:0 10px 0 4px;background:#eceae4;border-radius:24px}#who img,#hudImg{width:38px;height:38px;border-radius:50%;border:3px solid;object-fit:cover}
 #hudImg{position:absolute;right:calc(14px + var(--rr));top:calc(70px + var(--t));width:48px;height:48px}
 .tight .side h1{font-size:28px}@media(max-width:560px) and (pointer:fine){#pList{grid-template-columns:repeat(4,minmax(0,1fr))}}
+
+/* comptes et classement */
+#boardB{display:flex;justify-content:space-between;align-items:center;gap:10px;text-align:left;padding:0 10px;background:#eceae4;line-height:1.2;font-weight:500;color:var(--mute)}#boardB b{flex:none;color:var(--ink)}
+.lhead{display:flex;gap:14px;align-items:center}.lhead img{width:74px;height:74px;border-radius:50%;border:4px solid;object-fit:cover;flex:none}.lhead h1{font-size:32px}
+#login{width:min(460px,calc(100% - 24px))}#login input{background:#eceae4}#lgMsg{min-height:1.4em;color:var(--red)!important;font-weight:600}
+#board{width:min(560px,calc(100% - var(--l) - var(--rr) - 24px));align-content:start}#board header{display:flex;justify-content:space-between;align-items:center;gap:12px}#board header .main{flex:none}#board h1{font-size:30px}
+#bdList{list-style:none;margin:0;padding:0}#bdList li{display:grid;grid-template-columns:22px 40px 1fr auto auto;white-space:nowrap;gap:10px;align-items:center;padding:5px 6px;border-top:1px solid var(--line)}#bdList .me{background:#f3f1ea}#bdList i{font-style:normal;font-weight:700;text-align:center}#bdList img{width:40px;height:40px;border-radius:50%;border:3px solid;object-fit:cover}#bdList span{font-weight:700;text-align:right}#bdList small{font-size:14px;color:var(--mute)}
+#refs{font-size:15px}
