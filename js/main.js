@@ -1,6 +1,7 @@
 import * as P from './physics.js';
 import * as C from './coach.js';
 import { TRACKS } from './tracks.js';
+import { ONLINE } from './config.js';
 import { THREE, buildWorld, buildKart, buildLine, buildSkids } from './world.js';
 
 const $ = id => document.getElementById(id), clamp = (x, a, b) => x < a ? a : x > b ? b : x, DT = 1 / 240;
@@ -81,7 +82,7 @@ function lapDone() {
     rec.time = lapT - over; if (state === 'run' && !demo) {
       const time = rec.time, pr = valid && (!best || time < best.time), tb = trackBest(), tr = pr && (!tb || time < tb.time), d = C.debrief(T, L, corners, rec, ref), w = d.slice().sort((a, b) => b.lost - a.lost)[0];
       lastRec = rec; lastDebrief = { d, time, valid, pr, tr, line: Math.round(100 * lineHit / Math.max(1, lineTot)), n: ++lapNo }; laps.push({ time, valid });
-      if (pr) { best = rec; const q = a => Array.from(a, v => +v.toFixed(3)); store.set(bestKey(me), { time, t: q(rec.t), v: q(rec.v), n: q(rec.n), thr: q(rec.thr), brk: q(rec.brk), st: q(rec.st) }); }
+      if (pr) { best = rec; const q = a => Array.from(a, v => +v.toFixed(3)); store.set(bestKey(me), { time, t: q(rec.t), v: q(rec.v), n: q(rec.n), thr: q(rec.thr), brk: q(rec.brk), st: q(rec.st) }); sync(); }
       lapCard(lastDebrief, w);
     }
   }
@@ -180,14 +181,14 @@ async function unlock(pw) {
 async function enter(pw, auto) {
   const m = $('gMsg'), b = $('gGo'); pw = pw.trim().toLowerCase(); if (!pw) return; b.disabled = true; m.textContent = 'Vérification…';
   try {
-    if (await unlock(pw)) { store.set('pass', pw); $('pw').blur(); m.textContent = ''; scrollTo(0, 0); const p = players.find(p => p.id === store.get('session', '')); if (p) pick(p); else { state = 'players'; drawPlayers(); ui(); } }
+    if (await unlock(pw)) { store.set('pass', pw); sync(); $('pw').blur(); m.textContent = ''; scrollTo(0, 0); const p = store.get('key', '') && players.find(p => p.id === store.get('session', '')); if (p) pick(p); else { state = 'players'; drawPlayers(); ui(); } }
     else { m.textContent = auto ? '' : 'Ce n\'est pas le bon mot de passe.'; if (!auto) $('pw').select(); }
   } catch { m.textContent = crypto.subtle ? 'Connexion impossible. Réessaie.' : 'Ouvre le jeu avec une adresse en https.'; }
   b.disabled = false;
 }
 $('gate').addEventListener('submit', e => { e.preventDefault(); enter($('pw').value); });
 function drawPlayers() {
-  $('pList').replaceChildren(...players.map((p, i) => { const b = document.createElement('button'), im = new Image(), n = document.createElement('i'), h = document.createElement('b'), k = document.createElement('span'), t = document.createElement('span'), r = bestOf(p), w = document.createElement('div'); b.dataset.p = i; b.style.setProperty('--c', p.color); im.src = p.src; im.alt = ''; n.textContent = p.num; w.append(im, n); h.textContent = p.name; k.textContent = p.nick; t.className = 'rec'; t.textContent = r ? fmt(r.time) + ' s' : store.get('acct.' + p.id, 0) ? 'Pas de temps' : 'Nouveau'; b.append(w, h, k, t); b.setAttribute('aria-pressed', String(cfg.player === p.id)); return b; }));
+  $('pList').replaceChildren(...players.map((p, i) => { const b = document.createElement('button'), im = new Image(), n = document.createElement('i'), h = document.createElement('b'), k = document.createElement('span'), t = document.createElement('span'), rt = timeOf(p), r = rt && { time: rt }, w = document.createElement('div'); b.dataset.p = i; b.style.setProperty('--c', p.color); im.src = p.src; im.alt = ''; n.textContent = p.num; w.append(im, n); h.textContent = p.name; k.textContent = p.nick; t.className = 'rec'; t.textContent = r ? fmt(r.time) + ' s' : store.get('acct.' + p.id, 0) ? 'Pas de temps' : 'Nouveau'; b.append(w, h, k, t); b.setAttribute('aria-pressed', String(cfg.player === p.id)); return b; }));
 }
 // ---------- Comptes : un prénom (le joueur choisi) et un petit mot de passe ----------
 // Pour l'instant comptes et records restent sur cet appareil.
@@ -195,25 +196,39 @@ const b64 = u => btoa(String.fromCharCode(...new Uint8Array(u)));
 async function pwHash(pw, salt) { const S = crypto.subtle; return b64(await S.deriveBits({ name: 'PBKDF2', hash: 'SHA-256', salt: bytes(salt), iterations: 100000 }, await S.importKey('raw', new TextEncoder().encode(pw), 'PBKDF2', false, ['deriveBits']), 256)); }
 let logP = null;
 function choose(p) {
-  if (store.get('session', '') === p.id) return pick(p);
-  logP = p; const a = store.get('acct.' + p.id, null); $('lgImg').src = p.src; $('lgImg').style.borderColor = p.color; $('lgName').textContent = p.name; $('lgTxt').textContent = a ? 'Entre ton mot de passe.' : 'Première fois : choisis un petit mot de passe (4 caractères ou plus). Il protège tes records.'; $('lgMsg').textContent = ''; $('lgPw').value = ''; $('lgPw').autocomplete = a ? 'off' : 'new-password';
+  if (store.get('session', '') === p.id && store.get('key', '')) return pick(p);
+  logP = p; const a = store.get('acct.' + p.id, null); $('lgImg').src = p.src; $('lgImg').style.borderColor = p.color; $('lgName').textContent = p.name; $('lgTxt').textContent = a || online && Object.keys(remote).some(k => k.startsWith(p.id + '.')) ? 'Entre ton mot de passe.' : 'Première fois : choisis un petit mot de passe (4 caractères ou plus). Il protège tes records.'; $('lgMsg').textContent = ''; $('lgPw').value = ''; $('lgPw').autocomplete = a ? 'off' : 'new-password';
   state = 'login'; ui(); if (!touchDev) $('lgPw').focus();
 }
 $('login').addEventListener('submit', async e => {
   e.preventDefault(); const p = logP, pw = $('lgPw').value, m = $('lgMsg'), a = store.get('acct.' + p.id, null);
   if (pw.length < 4) { m.textContent = 'Il faut au moins 4 caractères.'; return; }
-  if (a) { if (await pwHash(pw, a.s) !== a.h) { m.textContent = 'Ce n\'est pas le bon mot de passe.'; $('lgPw').select(); return; } }
-  else { const s = b64(crypto.getRandomValues(new Uint8Array(12))); store.set('acct.' + p.id, { s, h: await pwHash(pw, s) }); }
+  const bad = () => { m.textContent = 'Ce n\'est pas le bon mot de passe.'; $('lgPw').select(); };
+  m.textContent = '…'; const k = await pwHash(pw, btoa('corde:' + p.id)), r = await rpc('corde_login', { p_player: p.id, p_secret: k });
+  if (r === 'bad') return bad();
+  if (r === null && a && !(a.k ? a.k === k : await pwHash(pw, a.s) === a.h)) return bad(); // hors ligne : compte de l'appareil
+  store.set('acct.' + p.id, { k }); store.set('key', k);
   store.set('session', p.id); $('lgPw').value = ''; $('lgPw').blur(); scrollTo(0, 0); pick(p);
 });
-const trackBest = () => { let o = null; for (const p of players) { const b = bestOf(p); if (b && (!o || b.time < o.time)) o = { p, time: b.time }; } return o; };
+// ---------- Classement partagé : les records de tous les téléphones ----------
+const online = !!(ONLINE.url && ONLINE.key); let remote = store.get('remote', {});
+async function rpc(fn, args) { if (!online) return null; try { const r = await fetch(`${ONLINE.url}/rest/v1/rpc/${fn}`, { method: 'POST', headers: { apikey: ONLINE.key, Authorization: 'Bearer ' + ONLINE.key, 'Content-Type': 'application/json' }, body: JSON.stringify(args) }); return r.ok ? await r.json() : null; } catch { return null; } }
+const timeOf = (p, tr = cfg.track, rv = +cfg.rev) => { const b = tr === cfg.track && rv === +cfg.rev ? bestOf(p) : store.get(`best.${p.id}.${tr}.${rv}`, null), l = b ? b.time : 1e9, q = remote[`${p.id}.${tr}.${rv}`] || 1e9, t = Math.min(l, q); return t < 1e9 ? t : null; };
+async function sync() {
+  const rows = await rpc('corde_board', {}); if (!Array.isArray(rows)) return;
+  remote = {}; for (const q of rows) remote[`${q.player}.${q.track}.${q.rev}`] = +q.time_s; store.set('remote', remote);
+  const k = store.get('key', ''); // mes temps faits hors ligne ou avant le branchement
+  if (me && k) for (let tr = 0; tr < TRACKS.length; tr++) for (const rv of [0, 1]) { const b = store.get(`best.${me.id}.${tr}.${rv}`, null), id = `${me.id}.${tr}.${rv}`; if (b && b.time && !(remote[id] <= b.time + .0005)) { if (await rpc('corde_submit', { p_player: me.id, p_secret: k, p_track: tr, p_rev: rv, p_time: +b.time.toFixed(3) }) === 'ok') remote[id] = +b.time.toFixed(3); } }
+  if (state === 'menu') menuTexts(); if (state === 'board') drawBoard(); if (state === 'players') drawPlayers();
+}
+const trackBest = () => { let o = null; for (const p of players) { const t = timeOf(p); if (t && (!o || t < o.time)) o = { p, time: t }; } return o; };
 function drawBoard() {
-  const rows = players.map(p => ({ p, b: bestOf(p) })).sort((a, b) => (a.b ? a.b.time : 1e9) - (b.b ? b.b.time : 1e9)), top = rows[0].b;
-  $('bdSub').textContent = `${TRACKS[cfg.track].name}, départ vers la ${cfg.rev ? 'droite' : 'gauche'}. Idéal ${fmt(ref.time)} s. Records de cet appareil.`;
+  const rows = players.map(p => { const t = timeOf(p); return { p, b: t && { time: t } }; }).sort((a, b) => (a.b ? a.b.time : 1e9) - (b.b ? b.b.time : 1e9)), top = rows[0].b;
+  $('bdSub').textContent = `${TRACKS[cfg.track].name}, départ vers la ${cfg.rev ? 'droite' : 'gauche'}. Idéal ${fmt(ref.time)} s. ${online ? 'Classement partagé.' : 'Records de cet appareil.'}`;
   $('bdList').replaceChildren(...rows.map(({ p, b }, i) => { const li = document.createElement('li'), n = document.createElement('i'), im = new Image(), h = document.createElement('b'), t = document.createElement('span'), g = document.createElement('small'); n.textContent = b ? i + 1 : '–'; im.src = p.src; im.alt = ''; im.style.borderColor = p.color; h.textContent = p.name; t.textContent = b ? fmt(b.time) + ' s' : 'Pas de temps'; g.textContent = b ? (i ? sgn(b.time - top.time) : 'Record de la piste') : ''; if (p === me) li.className = 'me'; li.append(n, im, h, g, t); return li; }));
 }
 function pick(p) {
-  me = p; cfg.player = p.id; save(); best = bestOf(p); kart.paint(p.color, p.helmet, p.num, p.src); for (const id of ['whoImg', 'hudImg']) { $(id).src = p.src; $(id).style.borderColor = p.color; } $('whoName').textContent = p.name;
+  setTimeout(sync, 0); me = p; cfg.player = p.id; save(); best = bestOf(p); kart.paint(p.color, p.helmet, p.num, p.src); for (const id of ['whoImg', 'hudImg']) { $(id).src = p.src; $(id).style.borderColor = p.color; } $('whoName').textContent = p.name;
   demo = false; state = 'menu'; spawn(); menuTexts(); ui();
 }
 let back = 'menu';
@@ -221,7 +236,7 @@ document.addEventListener('click', e => {
   const b = e.target.closest('button'); if (!b) return; initAudio();
   if (b.dataset.p) { choose(players[+b.dataset.p]); return; }
   if (b.dataset.k) { const k = b.dataset.k, v = b.dataset.v, num = typeof cfg[k] === 'number'; cfg[k] = num ? +v : v; save(); if (k === 'rev' || k === 'track') loadTrack(); ui(); return; }
-  const f = { go: () => start(false), demo: () => start(true), pauseB: () => { state = 'pause'; ui(); }, resume: () => { state = 'run'; ui(); }, again: () => { const d = demo; start(d); }, quit: () => { state = 'menu'; demo = false; spawn(); menuTexts(); ui(); }, toDb: () => { back = 'pause'; state = 'debrief'; ui(); }, lap: () => { back = 'run'; state = 'debrief'; ui(); }, dbClose: () => { state = back === 'run' ? 'run' : 'pause'; ui(); }, dbQuit: () => f.quit(), boardB: () => { state = 'board'; drawBoard(); ui(); }, bdClose: () => { state = 'menu'; ui(); }, lgBack: () => { state = 'players'; drawPlayers(); ui(); }, who: () => { state = 'players'; drawPlayers(); ui(); }, howB: () => { back = 'menu'; state = 'help'; ui(); }, hClose: () => { state = 'menu'; ui(); }, viewB: () => { const o = ['chase', 'helmet', 'top']; cfg.view = o[(o.indexOf(cfg.view) + 1) % 3]; save(); ui(); }, resetB: () => { spawn((hint - 6 + T.N) % T.N); toast('Remis en piste : le chrono repart à la ligne', 1800); } }; f[b.id]?.();
+  const f = { go: () => start(false), demo: () => start(true), pauseB: () => { state = 'pause'; ui(); }, resume: () => { state = 'run'; ui(); }, again: () => { const d = demo; start(d); }, quit: () => { state = 'menu'; demo = false; spawn(); menuTexts(); ui(); }, toDb: () => { back = 'pause'; state = 'debrief'; ui(); }, lap: () => { back = 'run'; state = 'debrief'; ui(); }, dbClose: () => { state = back === 'run' ? 'run' : 'pause'; ui(); }, dbQuit: () => f.quit(), boardB: () => { state = 'board'; drawBoard(); ui(); sync(); }, bdClose: () => { state = 'menu'; ui(); }, lgBack: () => { state = 'players'; drawPlayers(); ui(); }, who: () => { state = 'players'; drawPlayers(); ui(); }, howB: () => { back = 'menu'; state = 'help'; ui(); }, hClose: () => { state = 'menu'; ui(); }, viewB: () => { const o = ['chase', 'helmet', 'top']; cfg.view = o[(o.indexOf(cfg.view) + 1) % 3]; save(); ui(); }, resetB: () => { spawn((hint - 6 + T.N) % T.N); toast('Remis en piste : le chrono repart à la ligne', 1800); } }; f[b.id]?.();
 });
 
 // ---------- Commandes tactiles ----------
