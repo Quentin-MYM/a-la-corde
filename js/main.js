@@ -50,7 +50,7 @@ function loadTrack() {
   if (world) { free(world.root); free(lineMesh); }
   const D = TRACKS[cfg.track], off = D.off[cfg.rev], decor = cfg.rev ? null : DECOR[D.name]; T = applyDecor(P.buildTrack(D.raw, !!cfg.rev), decor); L = P.profile(T, off); L.off = off;
   corners = C.findCorners(T, L); ref = C.referenceLap(T, L); secs = C.findSections(T, corners, ref); secOf = new Int8Array(T.N); secs.forEach(s => secOf.fill(s.k, s.a, s.b)); world = buildWorld(T, L, corners, decor || (D.raw.margin != null ? { indoor: {}, dark: .6 } : {})); lightFor(world.indoor); document.body.classList.toggle('indoor', world.indoor); world.setAds(pubs); scene.fog.color.set(world.horizon); scene.background.set(world.horizon); lineMesh = buildLine(T, L); scene.add(world.root, lineMesh);
-  best = acct ? bestOf(acct) : null; loadHist(); remoteSecRead(store.get(`remoteSec.${cfg.track}.${cfg.rev}`, null)); loadSecs(); zoomC = null;
+  best = acct ? bestOf(acct) : null; loadHist(); remoteSecRead(store.get(`remoteSec.${cfg.track}.${cfg.rev}`, null)); remoteRecRead(store.get(`remoteRec.${cfg.track}.${cfg.rev}`, null)); loadSecs(); zoomC = null;
   mapPath = null; spawn(); menuTexts();
 }
 
@@ -61,7 +61,7 @@ function spawn(at) {
   const i = at ?? T.N - START; car = C.placeKart(T, L, i, at == null ? Math.min(L.v[i], 9) : 3); hint = i; loc = P.locate(T, car.x, car.y, hint); surf = P.surfaceAt(T, loc); lapOn = false; lapT = 0; rec = C.newRec(T.N); valid = true; offT = 0; stuck = 0; lineHit = lineTot = 0; curSec = 0; camYaw = car.psi; dem.steer = dem.thr = dem.brk = 0;
 }
 function start(isDemo) {
-  demo = isDemo; laps = []; lapNo = 0; lastDebrief = null; spawn(); state = 'run'; ui(); initAudio(); tiltGo(); toast(isDemo ? 'Démo : observe où et quand il freine' : 'Tour de lancement : le chrono part sur la ligne', 3200);
+  demo = isDemo; laps = []; lapNo = 0; lastDebrief = null; spawn(); state = 'run'; ui(); initAudio(); tiltGo(); toast(isDemo ? 'Démo : observe où et quand il freine' : cfg.ghost === 'track' && !trackGhost() ? 'Pas encore de record sur cette piste : pas de fantôme à battre' : 'Tour de lancement : le chrono part sur la ligne', 3200);
 }
 const inp = { steer: 0, thr: 0, brk: 0 }, keys = {};
 function tick() {
@@ -94,9 +94,9 @@ function lapDone() {
   if (lapOn && rec.full >= T.N - 4) {
     rec.time = lapT - over; if (state === 'run' && !demo) {
       secDone(secs.length - 1, rec.time);
-      const time = rec.time, pr = valid && (!best || time < best.time), tb = trackBest(), tr = pr && (!tb || time < tb.time), d = C.debrief(T, L, corners, rec, tgt, secs), w = worst(rec, d); let ns = false;
+      const time = rec.time, pr = valid && (!best || time < best.time), tb = trackBest(), tr = pr && !acct.guest && (!tb || time < tb.time), d = C.debrief(T, L, corners, rec, tgt, secs), w = worst(rec, d); let ns = false;
       if (time < ref.time * 2.5) { hist.push(rec); if (hist.length > 20) hist.shift(); saveHist(); ns = keepSecs(rec); if (ns) { saveSecs(); retarget(); } } lastRec = rec; lastDebrief = { d, time, valid, pr, tr, line: Math.round(100 * lineHit / Math.max(1, lineTot)), n: ++lapNo }; laps.push({ time, valid });
-      if (pr) { best = rec; const q = a => Array.from(a, v => +v.toFixed(3)); store.set(bestKey(acct), { time, t: q(rec.t), v: q(rec.v), n: q(rec.n), thr: q(rec.thr), brk: q(rec.brk), st: q(rec.st) }); }
+      if (pr) { best = rec; tgMemo = undefined; const q = a => Array.from(a, v => +v.toFixed(3)); store.set(bestKey(acct), { time, t: q(rec.t), v: q(rec.v), n: q(rec.n), thr: q(rec.thr), brk: q(rec.brk), st: q(rec.st) }); }
       if (pr || ns) sync(); lapCard(lastDebrief, w);
     }
   }
@@ -105,7 +105,7 @@ function lapDone() {
 // ---------- Historique des tours (pour le coach) : les 20 derniers, par compte, piste et sens ----------
 let hist = [], span = 5, zoomC = null;
 const HV = 2, SC = [200, 100, 100, 100, 100, 100], histKey = () => `laps.${acct.id}.${cfg.track}.${cfg.rev}`, fields = r => [r.t, r.v, r.n, r.thr, r.brk, r.st];
-function pack(r) { const N = T.N, a = new Int16Array(N * 6); fields(r).forEach((f, k) => { for (let i = 0; i < N; i++) a[k * N + i] = Math.round(clamp(f[i] * SC[k], -32000, 32000)); }); const u = new Uint8Array(a.buffer); let o = ''; for (let i = 0; i < u.length; i += 4096) o += String.fromCharCode(...u.subarray(i, i + 4096)); return btoa(o); }
+function pack(r, N = T.N) { const a = new Int16Array(N * 6); fields(r).forEach((f, k) => { for (let i = 0; i < N; i++) a[k * N + i] = Math.round(clamp(f[i] * SC[k], -32000, 32000)); }); const u = new Uint8Array(a.buffer); let o = ''; for (let i = 0; i < u.length; i += 4096) o += String.fromCharCode(...u.subarray(i, i + 4096)); return btoa(o); }
 function unpack(d, time) { const N = T.N, u = Uint8Array.from(atob(d), c => c.charCodeAt(0)); if (u.length !== N * 12) return null; const a = new Int16Array(u.buffer), r = C.newRec(N); fields(r).forEach((f, k) => { for (let i = 0; i < N; i++) f[i] = a[k * N + i] / SC[k]; }); r.time = time; r.full = N; r.pk = d; return r; }
 function loadHist() { hist = []; if (!acct) return; const h = store.get(histKey(), null); if (h && h.v === HV) for (const l of h.laps) { try { const r = unpack(l.d, l.time); if (r) hist.push(r); } catch { } } }
 function saveHist() { store.set(histKey(), { v: HV, laps: hist.slice(-20).map(r => ({ time: +r.time.toFixed(3), d: r.pk ||= pack(r) })) }); }
@@ -166,7 +166,7 @@ function paint() {
   lineMesh.flush();
 }
 function ghostPose(t) {
-  const g = demo ? null : cfg.ghost === 'ideal' ? ref : cfg.ghost === 'best' ? best : null; ghost.visible = !!g && state !== 'menu' && lapOn && t < g.time - .05; if (!ghost.visible) return;
+  const g = demo ? null : cfg.ghost === 'ideal' ? ref : cfg.ghost === 'best' ? best : cfg.ghost === 'track' ? trackGhost() : null; ghost.visible = !!g && state !== 'menu' && lapOn && t < g.time - .05; if (!ghost.visible) return;
   let a = 0, b = T.N - 1; while (b - a > 1) { const m = (a + b) >> 1; g.t[m] <= t ? a = m : b = m; }
   const f = clamp((t - g.t[a]) / Math.max(1e-4, g.t[b] - g.t[a]), 0, 1), at = i => [T.x[i] + T.nx[i] * g.n[i], T.y[i] + T.ny[i] * g.n[i]], p = at(a), q = at(b), dist = Math.hypot(q[0] - car.x, q[1] - car.y);
   if (dist < 4) { ghost.visible = false; return; }
@@ -244,7 +244,7 @@ function ui() {
   app.dataset.s = state; app.classList.toggle('demo', demo); for (const [id, s] of [['gate', 'gate'], ['players', 'players'], ['login', 'login'], ['board', 'board'], ['menu', 'menu'], ['debrief', 'debrief'], ['help', 'help'], ['irl', 'irl'], ['irlRec', 'irlrec']]) $(id).hidden = state !== s; $('dbRef').hidden = back !== 'irl'; $('dbSpan').hidden = back === 'irl'; $('dbClose').textContent = back === 'irl' ? 'Retour' : 'Rouler'; $('pause').hidden = state !== 'pause' && state !== 'prefs'; $('hud').hidden = state !== 'run' && state !== 'pause';
   app.classList.toggle('tilt', !!+cfg.tilt); app.classList.toggle('auto', !!+cfg.auto); $('setMsg').textContent = '';
   $('fsHelp').hidden = true; $('lap').classList.remove('on'); if (state !== 'run') { $('toast').classList.remove('on'); inp.steer = inp.thr = inp.brk = 0; touches.clear(); $('knob').style.transform = ''; $('sec').className = ''; for (const id of ['pg', 'pb', 'pl']) $(id).classList.remove('on'); }
-  $('toDb').disabled = !hist.length; kart.cockpit(cfg.view === 'helmet' && state !== 'menu'); document.querySelectorAll('[data-k]').forEach(b => b.setAttribute('aria-pressed', String(cfg[b.dataset.k]) === b.dataset.v)); if (state === 'debrief') drawDebrief(); if (state === 'irl') drawIrl(); if (engine) engine.master.gain.setTargetAtTime(state === 'run' && +cfg.sound ? .5 : 0, engine.ctx.currentTime, .05);
+  $('toDb').disabled = !hist.length; kart.cockpit(cfg.view === 'helmet' && state !== 'menu'); document.querySelectorAll('[data-k]').forEach(b => b.setAttribute('aria-pressed', String(cfg[b.dataset.k]) === b.dataset.v)); for (const [id, v] of [['ref', 'ideal'], ['best', 'best'], ['trk', 'track']]) $(id).classList.toggle('gh', cfg.ghost === v); if (state === 'debrief') drawDebrief(); if (state === 'irl') drawIrl(); if (engine) engine.master.gain.setTargetAtTime(state === 'run' && +cfg.sound ? .5 : 0, engine.ctx.currentTime, .05);
 }
 const PLACE = { 'Lohéac': 'Lohéac, Les Clos d\'Ahaut', 'Roazhon': 'Roazhon, piste couverte' };
 function menuTexts() { const nm = TRACKS[cfg.track].name; $('mPlace').textContent = PLACE[nm] || nm; $('mInfo').textContent = `${Math.round(T.L)} m, ${corners.length} virages, ${T.bridge ? 'un pont' : 'à plat sous la halle'}. Tour idéal ${fmt(ref.time)} s.`; $('mBest').textContent = (best ? `Toi : ${fmt(best.time)} s. ` : 'Pas encore de temps. ') + (me && trackBest() ? `Piste : ${fmt(trackBest().time)} s (${trackBest().p.name}).` : ''); }
@@ -318,15 +318,26 @@ function migrate() {
   for (const k of ['accts', 'remoteAv', 'remote']) localStorage.removeItem(P + k); remote = {};
   store.set('session', null); store.set('key', '');
 }
+// Remise à zéro générale des records (demandée le 23 décembre 2026, après la refonte de la physique) : au premier lancement de cette
+// version, les records, sections et tours gardés sur l'appareil sont mis de côté (clés corde.old.*, pas effacés) et tout le monde repart
+// de zéro, invité compris. Pour une nouvelle remise à zéro : monter EPOCH, publier, puis suivre la note en bas de outils/base.sql.
+// La base refuse les temps d'une autre époque : un téléphone resté sur une vieille version ne peut pas y remettre d'anciens records.
+const EPOCH = 1;
+function resetAll() {
+  if (store.get('epoch', 0) >= EPOCH) return; const P = 'corde.', K = Object.keys(localStorage);
+  for (const k of K) if (k.startsWith(P + 'old.')) localStorage.removeItem(k);
+  for (const k of K) { if (/^corde\.(best|laps|sec)\./.test(k)) { const v = localStorage.getItem(k); localStorage.removeItem(k); try { localStorage.setItem(P + 'old.' + k.slice(P.length), v); } catch { } } else if (/^corde\.(remote$|remoteSec\.|remoteRec\.)/.test(k)) localStorage.removeItem(k); }
+  remote = {}; remoteSecRead(null); remoteRecRead(null); store.set('epoch', EPOCH);
+}
 // après le mot de passe du jeu : session déjà ouverte sur cet appareil, sinon « Qui es-tu ? »
 function resume() {
-  migrate(); if (recov) return recovery(); if (recovErr) { const m = recovErr; recovErr = ''; return who(m); }
+  migrate(); resetAll(); if (recov) return recovery(); if (recovErr) { const m = recovErr; recovErr = ''; return who(m); }
   const q = store.get('session', null), c = q && everyone().find(p => p.id === q.id), a = c && !c.guest && accOf(c.id);
   if (c && (c.guest || (a && a.k === store.get('key', '')))) enterAs(c); else who();
 }
 function who(msg = '') { pMsg = msg; state = 'players'; drawPlayers(); ui(); rpc('corde_taken', {}).then(r => { if (Array.isArray(r)) { taken = r.map(String); store.set('taken', taken); if (state === 'players') drawPlayers(); } }); }
 function enterAs(c) { acct = { id: c.id, name: c.name, guest: !!c.guest }; store.set('session', acct); if (c.guest) { store.set('key', ''); store.set('guest', 1); tok = null; } pick(c); }
-function logout(msg) { store.set('session', null); store.set('key', ''); tok = null; acct = null; me = null; best = null; hist = []; loadSecs(); who(typeof msg === 'string' ? msg : ''); }
+function logout(msg) { store.set('session', null); store.set('key', ''); tok = null; acct = null; me = null; best = null; tgMemo = undefined; hist = []; loadSecs(); who(typeof msg === 'string' ? msg : ''); }
 // un personnage : sa session si elle est ouverte, sinon son mot de passe (ou la création de son compte) ; l'invité entre directement
 function choose(c) { if (c.guest || acct?.id === c.id) return enterAs(c); lg = { c, mode: accOf(c.id) || mailOf(c.id) || taken.includes(c.id) ? 'login' : 'create' }; openLogin(); }
 const LG = {   // titre, texte, adresse demandée ?, invite du mot de passe (vide : pas de mot de passe), bouton
@@ -421,12 +432,16 @@ const timeOf = (p, tr = cfg.track, rv = +cfg.rev) => { const b = tr === cfg.trac
 async function sync() {
   if (!online) return; const rows = await rpc('corde_board', {}); if (!Array.isArray(rows)) return;
   remote = {}; for (const q of rows) remote[`${q.player}.${q.track}.${q.rev}`] = +q.time_s; store.set('remote', remote);
+  // le tour du détenteur du record de cette piste, pour le fantôme : redemandé seulement quand le record a changé
+  { const tr0 = cfg.track, rv0 = +cfg.rev, key = `remoteRec.${tr0}.${rv0}`, have = store.get(key, null); let top = null; for (const q of rows) if (q.track === tr0 && q.rev === rv0 && (!top || +q.time_s < +top.time_s)) top = q;
+    if (!top) { if (have) { store.set(key, null); if (cfg.track === tr0 && +cfg.rev === rv0) remoteRecRead(null); } }
+    else if (!(have && have.data && have.player === top.player && +have.time_s === +top.time_s)) { const rr = await rpc('corde_record', { p_track: tr0, p_rev: rv0 }); if (Array.isArray(rr)) { store.set(key, rr[0] || null); if (cfg.track === tr0 && +cfg.rev === rv0) remoteRecRead(rr[0] || null); } } }
   const mine0 = acct, t = await link(), same = () => acct === mine0; // mes temps faits hors ligne ou avant le branchement
-  if (t && same()) for (let tr = 0; tr < TRACKS.length; tr++) for (const rv of [0, 1]) { const b = store.get(`best.${acct.id}.${tr}.${rv}`, null), id = `${acct.id}.${tr}.${rv}`; if (b && b.time && !(remote[id] <= b.time + .0005)) { if (await rpc('corde_submit', { p_track: tr, p_rev: rv, p_time: +b.time.toFixed(3) }, t) === 'ok') remote[id] = Math.min(remote[id] || 1e9, +b.time.toFixed(3)); if (!same()) break; } }
+  if (t && same()) for (let tr = 0; tr < TRACKS.length; tr++) for (const rv of [0, 1]) { const b = store.get(`best.${acct.id}.${tr}.${rv}`, null), id = `${acct.id}.${tr}.${rv}`; if (b && b.time && !(remote[id] <= b.time + .0005)) { let d = null; try { d = pack(b, b.t.length); } catch { } if (await rpc('corde_submit', { p_track: tr, p_rev: rv, p_time: +b.time.toFixed(3), p_data: d, p_epoch: EPOCH }, t) === 'ok') remote[id] = Math.min(remote[id] || 1e9, +b.time.toFixed(3)); if (!same()) break; } }
   // sections : les temps de tous, et le passage du plus rapide de chaque section pour servir d'exemple
   const sr = await rpc('corde_sections', { p_track: cfg.track, p_rev: +cfg.rev });
   if (Array.isArray(sr)) { store.set(`remoteSec.${cfg.track}.${cfg.rev}`, sr); remoteSecRead(sr); const got = (acct && remoteSecT[acct.id]) || [];
-    if (t && same() && mine.some((e, i) => e && !(got[i] <= e.time + .0005))) await rpc('corde_section_submit', { p_track: cfg.track, p_rev: +cfg.rev, p_sig: secSig(), p_times: mine.map(e => e ? +e.time.toFixed(3) : null), p_data: mine.map(e => e ? (e.d ||= packSl(e)) : null) }, t);
+    if (t && same() && mine.some((e, i) => e && !(got[i] <= e.time + .0005))) await rpc('corde_section_submit', { p_track: cfg.track, p_rev: +cfg.rev, p_sig: secSig(), p_times: mine.map(e => e ? +e.time.toFixed(3) : null), p_data: mine.map(e => e ? (e.d ||= packSl(e)) : null), p_epoch: EPOCH }, t);
     retarget(); }
   if (stale && same() && /^(menu|board|players)$/.test(state)) { stale = false; return logout('Ton mot de passe a changé : reconnecte-toi.'); }
   if (state === 'menu') menuTexts(); if (state === 'board') drawBoard(); if (state === 'players') drawPlayers(); if (state === 'debrief') drawDebrief();
@@ -435,11 +450,20 @@ async function sync() {
 const people = () => { const L = players.map(p => ({ id: p.id, name: p.name })); if (acct?.guest || store.get('guest', 0)) L.push({ id: GUEST.id, name: GUEST.name }); return L; };
 const charOf = a => everyone().find(p => p.id === a.id);
 const initial = a => 'data:image/svg+xml,' + encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><rect width="64" height="64" fill="#3a3d44"/><text x="32" y="43" font-family="sans-serif" font-weight="700" font-size="30" fill="#fff" text-anchor="middle">${a.name[0]}</text></svg>`);
-const trackBest = () => { let o = null; for (const p of people()) { const t = timeOf(p); if (t && (!o || t < o.time)) o = { p, time: t }; } return o; };
+// Le record de la piste : le meilleur temps de tous les personnages. L'invité n'y prétend pas.
+const trackBest = () => { let o = null; for (const p of people()) { if (p.id === GUEST.id) continue; const t = timeOf(p); if (t && (!o || t < o.time)) o = { p, time: t }; } return o; };
+// Son tour, mètre par mètre, pour le fantôme « Record piste » : celui d'un compte de cet appareil, ou celui reçu de la base en ligne
+let remoteRec = null, tgMemo;
+function remoteRecRead(q) { tgMemo = undefined; remoteRec = null; if (!q || !q.data || q.player === GUEST.id) return; try { const r = unpack(q.data, +q.time_s); if (r && r.time > 0) { r.player = q.player; remoteRec = r; } } catch { } }
+function trackGhost() {
+  if (tgMemo !== undefined) return tgMemo; let o = null;
+  for (const p of people()) { if (p.id === GUEST.id) continue; const b = p.id === acct?.id ? best : bestOf(p); if (b && (!o || b.time < o.time)) o = b; }
+  if (remoteRec && (!o || remoteRec.time < o.time - .0005)) o = remoteRec; return tgMemo = o;
+}
 function drawBoard() {
-  const rows = people().map(p => { const t = timeOf(p); return { p, b: t && { time: t } }; }).sort((a, b) => (a.b ? a.b.time : 1e9) - (b.b ? b.b.time : 1e9)), top = rows[0] && rows[0].b;
+  const rows = people().map(p => { const t = timeOf(p); return { p, b: t && { time: t }, g: p.id === GUEST.id }; }).sort((a, b) => (a.b ? a.b.time : 1e9) - (b.b ? b.b.time : 1e9)), top = rows.find(r => !r.g && r.b)?.b; let rank = 0;
   $('bdSub').textContent = `${TRACKS[cfg.track].name}. Idéal ${fmt(ref.time)} s. ${online ? 'Classement partagé.' : 'Records de cet appareil.'}` + (acct?.guest ? ' En invité, tes temps restent sur cet appareil.' : !online || !acct ? '' : accOf(acct.id)?.clash ? ` ${acct.name} a déjà un compte sur un autre appareil : tes temps restent ici.` : accOf(acct.id)?.pend === 2 ? ' Confirme ton adresse depuis l\'e-mail reçu pour apparaître au classement.' : '');
-  $('bdList').replaceChildren(...rows.map(({ p, b }, i) => { const li = document.createElement('li'), n = document.createElement('i'), im = new Image(), h = document.createElement('b'), t = document.createElement('span'), g = document.createElement('small'), c = charOf(p); n.textContent = b ? i + 1 : '–'; im.src = c ? c.src : initial(p); im.alt = ''; im.style.borderColor = c ? c.color : '#3a3d44'; h.textContent = p.name; t.textContent = b ? fmt(b.time) + ' s' : 'Pas de temps'; g.textContent = b ? (i ? sgn(b.time - top.time) : 'Record de la piste') : ''; if (p.id === acct?.id) li.className = 'me'; li.append(n, im, h, g, t); return li; }));
+  $('bdList').replaceChildren(...rows.map(({ p, b, g: guest }) => { const i = b && !guest ? rank++ : -1; const li = document.createElement('li'), n = document.createElement('i'), im = new Image(), h = document.createElement('b'), t = document.createElement('span'), g = document.createElement('small'), c = charOf(p); n.textContent = i >= 0 ? i + 1 : '–'; im.src = c ? c.src : initial(p); im.alt = ''; im.style.borderColor = c ? c.color : '#3a3d44'; h.textContent = p.name; t.textContent = b ? fmt(b.time) + ' s' : 'Pas de temps'; g.textContent = !b ? '' : guest ? 'Hors classement' + (top ? ' · ' + sgn(b.time - top.time) : '') : i ? sgn(b.time - top.time) : 'Record de la piste'; if (p.id === acct?.id) li.className = 'me'; li.append(n, im, h, g, t); return li; }));
   // le meilleur de chaque section, tous comptes confondus
   $('bdSecT').textContent = 'Le plus rapide de chaque section' + (exs.length && exs.every(Boolean) ? ` (bout à bout : ${fmt(exs.reduce((s, e) => s + e.time, 0))} s)` : '');
   $('bdSec').replaceChildren(...secs.map((s, k) => { const li = document.createElement('li'), a = document.createElement('i'), h = document.createElement('b'), g = document.createElement('small'), t = document.createElement('span'), ex = exs[k], my = mine[k]; a.textContent = 'S' + (k + 1); h.textContent = ex ? ex.name : '–'; g.textContent = s.label + (my && ex && !ex.me ? ` · toi ${sgn(my.time - ex.time)} s` : ''); t.textContent = ex ? fmt(ex.time) + ' s' : 'Pas de temps'; if (ex?.me) li.className = 'me'; li.append(a, h, g, t); return li; }));
@@ -622,7 +646,7 @@ function frame(now) {
   paint(); ghostPose(lapT); camera(dt); if (world.over.length) { const v = cam.position.y < world.roofY; if (world.over[0].visible !== v) for (const m of world.over) m.visible = v; }   // caméra au-dessus de la halle : on enlève le toit
   if (state === 'run' || state === 'pause') hud(); sound(); renderer.render(scene, cam);
 }
-window.__game = { get gl() { return { scene, cam, renderer, THREE }; }, get ads() { return world.ads.map(g => g.info); }, bench(n = 120) { const gl = renderer.getContext(), px = new Uint8Array(4); renderer.render(scene, cam); gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px); const t0 = performance.now(); for (let q = 0; q < n; q++) renderer.render(scene, cam); gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px); return { ms: +((performance.now() - t0) / n).toFixed(3), calls: renderer.info.render.calls, tris: renderer.info.render.triangles, geo: renderer.info.memory.geometries, tex: renderer.info.memory.textures, px: renderer.getPixelRatio() }; }, at(i) { i = ((i % T.N) + T.N) % T.N; Object.assign(car, C.placeKart(T, L, i)); hint = i; }, get secs() { return { secs, tgt, mine, exs, hist }; }, get irl() { return { I, T, L, geo: geoOf(), S: irlS, V: irlV, done: irlDone }; }, tilt(b, g) { onTilt({ beta: b, gamma: g }); return tiltSteer; }, get s() { return { state, lapT, lapNo, laps, v: car.u, i: loc.i, n: loc.n, out: surf.out, slide: car.slide, best: best?.time, ref: ref.time, corners, lastDebrief, calls: renderer.info.render, inp, dem, rot, VW, VH }; }, tick(n) { for (let q = 0; q < n; q++) tick(); }, bot(sc, n) { const o = L.v; const f = L.v.map(v => v * sc); for (let q = 0; q < n && state === 'run'; q++) { L.v = f; const a = P.autopilot(T, L, car, loc); L.v = o; Object.assign(inp, a); tick(); } Object.assign(inp, { steer: 0, thr: 0, brk: 0 }); } };
+window.__game = { get gl() { return { scene, cam, renderer, THREE }; }, get ads() { return world.ads.map(g => g.info); }, bench(n = 120) { const gl = renderer.getContext(), px = new Uint8Array(4); renderer.render(scene, cam); gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px); const t0 = performance.now(); for (let q = 0; q < n; q++) renderer.render(scene, cam); gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px); return { ms: +((performance.now() - t0) / n).toFixed(3), calls: renderer.info.render.calls, tris: renderer.info.render.triangles, geo: renderer.info.memory.geometries, tex: renderer.info.memory.textures, px: renderer.getPixelRatio() }; }, at(i) { i = ((i % T.N) + T.N) % T.N; Object.assign(car, C.placeKart(T, L, i)); hint = i; }, get secs() { return { secs, tgt, mine, exs, hist }; }, get tg() { const g = trackGhost(); return g ? { time: g.time, player: g.player || null, n: g.t.length, remote: g === remoteRec } : null; }, get irl() { return { I, T, L, geo: geoOf(), S: irlS, V: irlV, done: irlDone }; }, tilt(b, g) { onTilt({ beta: b, gamma: g }); return tiltSteer; }, get s() { return { state, lapT, lapNo, laps, v: car.u, i: loc.i, n: loc.n, out: surf.out, slide: car.slide, best: best?.time, ref: ref.time, corners, lastDebrief, calls: renderer.info.render, inp, dem, rot, VW, VH }; }, tick(n) { for (let q = 0; q < n; q++) tick(); }, bot(sc, n) { const o = L.v; const f = L.v.map(v => v * sc); for (let q = 0; q < n && state === 'run'; q++) { L.v = f; const a = P.autopilot(T, L, car, loc); L.v = o; Object.assign(inp, a); tick(); } Object.assign(inp, { steer: 0, thr: 0, brk: 0 }); } };
 addEventListener('resize', fit); addEventListener('orientationchange', () => setTimeout(fit, 250));
 loadTrack(); fit(); ui(); $('load').remove(); requestAnimationFrame(frame); { const p = store.get('pass', ''); if (p) enter(p, true); else introFetch(); }
 const standalone = navigator.standalone || matchMedia('(display-mode: standalone)').matches || matchMedia('(display-mode: fullscreen)').matches; let framed = true; try { framed = window.top !== window; } catch { }
