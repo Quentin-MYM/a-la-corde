@@ -7,7 +7,7 @@ import { THREE, buildWorld, buildKart, buildLine, buildSkids } from './world.js'
 const $ = id => document.getElementById(id), clamp = (x, a, b) => x < a ? a : x > b ? b : x, DT = 1 / 240;
 const COL = [[.13, .86, .32], [1, .58, .04], [1, .13, .1]], GREY = [.55, .56, .6];
 const store = { get(k, d) { try { const v = JSON.parse(localStorage.getItem('corde.' + k)); return v ?? d; } catch { return d; } }, set(k, v) { try { localStorage.setItem('corde.' + k, JSON.stringify(v)); } catch { } } };
-const cfg = Object.assign({ track: 0, rev: 0, mode: 'learn', view: 'chase', ghost: 'ideal', sens: 1, sound: 1 }, store.get('cfg', {}));
+const cfg = Object.assign({ track: 0, rev: 0, mode: 'learn', view: 'chase', ghost: 'ideal', sens: 1, sound: 1 }, store.get('cfg', {})); cfg.rev = 0; // un seul sens : le sens normal de la piste, départ vers la gauche
 const save = () => store.set('cfg', cfg);
 const fmt = t => { if (!t && t !== 0) return '–'; const m = Math.floor(t / 60), s = t - m * 60; return (m ? m + ':' + (s < 10 ? '0' : '') : '') + s.toFixed(2).replace('.', ','); };
 const sgn = d => (d < 0 ? '−' : '+') + Math.abs(d).toFixed(2).replace('.', ',');
@@ -42,7 +42,7 @@ function loadTrack() {
   if (world) { free(world.root); free(lineMesh); }
   const D = TRACKS[cfg.track], off = D.off[cfg.rev]; T = P.buildTrack(D.raw, !!cfg.rev); L = P.profile(T, off); L.off = off;
   corners = C.findCorners(T, L); ref = C.referenceLap(T, L); world = buildWorld(T, L, corners); world.setAds(pubs); lineMesh = buildLine(T, L); scene.add(world.root, lineMesh);
-  best = acct ? bestOf(acct) : null;
+  best = acct ? bestOf(acct) : null; loadHist(); zoomC = null;
   mapPath = null; spawn(); menuTexts();
 }
 
@@ -85,13 +85,20 @@ function lapDone() {
   if (lapOn && rec.full >= T.N - 4) {
     rec.time = lapT - over; if (state === 'run' && !demo) {
       const time = rec.time, pr = valid && (!best || time < best.time), tb = trackBest(), tr = pr && (!tb || time < tb.time), d = C.debrief(T, L, corners, rec, ref), w = d.slice().sort((a, b) => b.lost - a.lost)[0];
-      lastRec = rec; lastDebrief = { d, time, valid, pr, tr, line: Math.round(100 * lineHit / Math.max(1, lineTot)), n: ++lapNo }; laps.push({ time, valid });
+      if (time < ref.time * 2.5) { hist.push(rec); if (hist.length > 20) hist.shift(); saveHist(); } lastRec = rec; lastDebrief = { d, time, valid, pr, tr, line: Math.round(100 * lineHit / Math.max(1, lineTot)), n: ++lapNo }; laps.push({ time, valid });
       if (pr) { best = rec; const q = a => Array.from(a, v => +v.toFixed(3)); store.set(bestKey(acct), { time, t: q(rec.t), v: q(rec.v), n: q(rec.n), thr: q(rec.thr), brk: q(rec.brk), st: q(rec.st) }); sync(); }
       lapCard(lastDebrief, w);
     }
   }
   lapOn = true; lapT = over; rec = C.newRec(T.N); valid = true; lineHit = lineTot = 0;
 }
+// ---------- Historique des tours (pour le coach) : les 20 derniers, par compte, piste et sens ----------
+let hist = [], span = 5, zoomC = null;
+const HV = 2, SC = [200, 100, 100, 100, 100, 100], histKey = () => `laps.${acct.id}.${cfg.track}.${cfg.rev}`, fields = r => [r.t, r.v, r.n, r.thr, r.brk, r.st];
+function pack(r) { const N = T.N, a = new Int16Array(N * 6); fields(r).forEach((f, k) => { for (let i = 0; i < N; i++) a[k * N + i] = Math.round(clamp(f[i] * SC[k], -32000, 32000)); }); const u = new Uint8Array(a.buffer); let o = ''; for (let i = 0; i < u.length; i += 4096) o += String.fromCharCode(...u.subarray(i, i + 4096)); return btoa(o); }
+function unpack(d, time) { const N = T.N, u = Uint8Array.from(atob(d), c => c.charCodeAt(0)); if (u.length !== N * 12) return null; const a = new Int16Array(u.buffer), r = C.newRec(N); fields(r).forEach((f, k) => { for (let i = 0; i < N; i++) f[i] = a[k * N + i] / SC[k]; }); r.time = time; r.full = N; r.pk = d; return r; }
+function loadHist() { hist = []; if (!acct) return; const h = store.get(histKey(), null); if (h && h.v === HV) for (const l of h.laps) { try { const r = unpack(l.d, l.time); if (r) hist.push(r); } catch { } } }
+function saveHist() { store.set(histKey(), { v: HV, laps: hist.slice(-20).map(r => ({ time: +r.time.toFixed(3), d: r.pk ||= pack(r) })) }); }
 function medal(t) { const d = t - ref.time; return d < .8 ? 'Or' : d < 2 ? 'Argent' : d < 4 ? 'Bronze' : ''; }
 
 // ---------- Affichage ----------
@@ -153,24 +160,49 @@ let cardT = 0; function lapCard(q, w) {
   $('lap').classList.add('on'); clearTimeout(cardT); cardT = setTimeout(() => $('lap').classList.remove('on'), 6500); beep(q.pr);
 }
 
+// ---------- Coach : tes derniers tours face à la trajectoire idéale ----------
 function drawDebrief() {
-  const q = lastDebrief; if (!q) return; $('dbTitle').textContent = fmt(q.time) + ' s'; $('dbSub').textContent = `Tour ${q.n}. ${sgn(q.time - ref.time)} s sur l'idéal, sur la ligne ${q.line} % du tour.` + (q.valid ? '' : ' Hors piste, tour non compté.');
-  const [g, w, h] = canvas($('dbMap')), f = mapXY(w, h, 22); g.lineJoin = g.lineCap = 'round';
-  const path = (n, a, b) => { g.beginPath(); for (let i = a; i <= b; i++) { const j = i % T.N, p = f(T.x[j] + T.nx[j] * n(j), T.y[j] + T.ny[j] * n(j)); i === a ? g.moveTo(...p) : g.lineTo(...p); } };
-  for (const [c, x] of [['#fff', 1.2], ['#55555d', 0]]) { g.fillStyle = c; for (let i = 0; i < T.N; i++) { const j = (i + 1) % T.N, e = (k, n) => f(T.x[k] + T.nx[k] * n, T.y[k] + T.ny[k] * n), W = x / f.k; g.beginPath(); g.moveTo(...e(i, T.wl[i] + W)); g.lineTo(...e(j, T.wl[j] + W)); g.lineTo(...e(j, -T.wr[j] - W)); g.lineTo(...e(i, -T.wr[i] - W)); g.fill(); } }
-  g.setLineDash([3, 4]); g.lineWidth = 1.6; g.strokeStyle = '#fff'; path(i => ref.n[i], 0, T.N); g.stroke(); g.setLineDash([]);
-  for (let i = 0; i < T.N; i += 3) { const d = lastRec.v[i] - ref.v[i]; g.strokeStyle = d > -.45 ? '#2fdc62' : d > -1.5 ? '#ffa01e' : '#ff3b2f'; g.lineWidth = 3; path(k => lastRec.n[k], i, Math.min(i + 3, T.N)); g.stroke(); }
+  const all = hist.length, n = Math.min(span || all, all), recs = hist.slice(-n), li = $('dbList');
+  document.querySelectorAll('#dbSpan button').forEach(b => { const v = +b.dataset.n; b.setAttribute('aria-pressed', String(v === span)); b.disabled = v > 1 && all < 2; });
+  const [g, w, h] = canvas($('dbMap')); $('dbZoom').hidden = zoomC == null; $('dbKey').hidden = zoomC != null || !n; $('dbKeyZ').hidden = zoomC == null;
+  if (!n) { $('dbTitle').textContent = 'Coach'; $('dbSub').textContent = 'Boucle un tour complet : le coach te dira où tu perds du temps et quoi changer, virage par virage.'; li.replaceChildren(); return; }
+  const R = C.coach(T, L, corners, recs, ref), many = n > 1;
+  $('dbTitle').textContent = many ? `${n} derniers tours` : fmt(recs[0].time) + ' s';
+  $('dbSub').textContent = many ? `Moyenne ${fmt(R.mean)} s, meilleur ${fmt(R.best)} s (idéal ${fmt(ref.time)} s). En enchaînant tes meilleurs passages : ${fmt(R.ideal)} s.` : `${sgn(recs[0].time - ref.time)} s sur l'idéal (${fmt(ref.time)} s).`;
+  const rank = R.rows.slice().sort((a, b) => b.lost - a.lost), tone = r => { const i = rank.indexOf(r); return r.lost < .06 ? '#12803a' : i === 0 ? '#d6281f' : i < 3 ? '#e07a10' : '#17181c'; };
+  // carte : tout le circuit, ou un virage en gros plan
+  let f = mapXY(w, h, 22);
+  const Z = zoomC != null ? R.rows[zoomC] : null, inZ = i => !Z || ((i - Z.c.start + T.N) % T.N) <= ((Z.c.end - Z.c.start + T.N) % T.N);
+  if (Z) { let x0 = 1e9, x1 = -1e9, y0 = 1e9, y1 = -1e9; for (let i = Z.c.start; ; i = (i + 1) % T.N) { for (const s of [T.wl[i] + 2, -T.wr[i] - 2]) { const x = T.x[i] + T.nx[i] * s, y = T.y[i] + T.ny[i] * s; x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y); } if (i === Z.c.end) break; }
+    const pad = 26, k = Math.min((w - 2 * pad) / (x1 - x0), (h - 2 * pad) / (y1 - y0)), ox = (w - k * (x1 - x0)) / 2, oy = (h - k * (y1 - y0)) / 2; f = (x, y) => [ox + (x - x0) * k, oy + (y1 - y) * k]; f.k = k; }
+  g.lineJoin = g.lineCap = 'round';
+  const at = (j, n) => f(T.x[j] + T.nx[j] * n, T.y[j] + T.ny[j] * n);
+  const path = (n, a, b) => { g.beginPath(); for (let i = a; i <= b; i++) { const j = i % T.N, p = at(j, n(j)); i === a ? g.moveTo(...p) : g.lineTo(...p); } };
+  for (const [c, x] of [['#fff', 1.2], ['#55555d', 0]]) { g.fillStyle = c; for (let i = 0; i < T.N; i++) { const j = (i + 1) % T.N, W = x / f.k; g.beginPath(); g.moveTo(...at(i, T.wl[i] + W)); g.lineTo(...at(j, T.wl[j] + W)); g.lineTo(...at(j, -T.wr[j] - W)); g.lineTo(...at(i, -T.wr[i] - W)); g.fill(); } }
+  // toutes tes trajectoires, colorées selon ta vitesse par rapport à l'idéal ; la plus récente au-dessus
+  g.lineWidth = Z ? (many ? 2.2 : 3.4) : many ? 1.5 : 3; g.globalAlpha = many ? .8 : 1;
+  for (const r of recs) for (let i = 0; i < T.N; i += 3) { if (!inZ(i)) continue; const d = r.v[i] - ref.v[i]; g.strokeStyle = d > -.45 ? '#2fdc62' : d > -1.5 ? '#ffa01e' : '#ff3b2f'; path(k => r.n[k], i, Math.min(i + 3, T.N)); g.stroke(); }
+  g.globalAlpha = 1; g.setLineDash(Z ? [5, 6] : [3, 4]); g.lineWidth = Z ? 2.2 : 1.6; g.strokeStyle = '#fff'; path(i => ref.n[i], 0, T.N); g.stroke(); g.setLineDash([]);
   g.font = '700 13px "Barlow Semi Condensed",sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle';
-  corners.forEach((c, k) => { const s = c.dir, W = s > 0 ? T.wl : T.wr, n = s * (W[c.a] + 16 / f.k), p = f(T.x[c.a] + T.nx[c.a] * n, T.y[c.a] + T.ny[c.a] * n); g.fillStyle = '#17181c'; g.beginPath(); g.arc(p[0], p[1], 9.5, 0, 7); g.fill(); g.fillStyle = '#fff'; g.fillText(k + 1, p[0], p[1] + .5); });
-  const mx = Math.max(.3, ...q.d.map(x => x.lost)), li = $('dbList'); li.replaceChildren(...q.d.map(x => { const e = document.createElement('li'), h3 = document.createElement('b'), t = document.createElement('span'), b = document.createElement('i'), p = document.createElement('p'); h3.textContent = x.c.name; t.textContent = sgn(x.lost) + ' s'; b.style.setProperty('--w', clamp(x.lost / mx, 0, 1) * 100 + '%'); p.textContent = x.tip; e.className = x.lost < .06 ? 'ok' : ''; e.append(h3, t, b, p); return e; }));
+  if (Z) { // repères du virage : où l'idéal freine (trait blanc), où tu as freiné (points rouges), la corde (jaune)
+    const c = Z.c, mark = (i, n, col, r) => { const p = at(i, n); g.fillStyle = col; g.beginPath(); g.arc(p[0], p[1], r, 0, 7); g.fill(); g.strokeStyle = '#17181c'; g.lineWidth = 1.2; g.stroke(); };
+    if (Z.rb >= 0) { const a = at(Z.rb, T.wl[Z.rb]), b = at(Z.rb, -T.wr[Z.rb]); g.strokeStyle = '#fff'; g.lineWidth = 3; g.beginPath(); g.moveTo(...a); g.lineTo(...b); g.stroke(); g.fillStyle = '#fff'; g.textAlign = 'left'; g.fillText('frein idéal', Math.max(a[0], b[0]) + 6, a[0] > b[0] ? a[1] : b[1]); g.textAlign = 'center'; }
+    recs.forEach((r, q) => { const i = Z.brakes[q]; if (i >= 0) mark(i, r.n[i], '#ff3b2f', 4.5); });
+    mark(c.a, ref.n[c.a], '#ffd21a', 5.5); mark(c.turn, ref.n[c.turn], '#1f6fe0', 5.5);
+  } else R.rows.forEach(r => { const c = r.c, s = c.dir, W = s > 0 ? T.wl : T.wr, p = at(c.a, s * (W[c.a] + 16 / f.k)); g.fillStyle = tone(r); g.beginPath(); g.arc(p[0], p[1], 9.5, 0, 7); g.fill(); g.fillStyle = '#fff'; g.fillText(r.k + 1, p[0], p[1] + .5); });
+  // liste : du plus coûteux au moins coûteux
+  const mx = Math.max(.3, ...R.rows.map(x => x.lost));
+  li.replaceChildren(...rank.map(x => { const e = document.createElement('li'), h3 = document.createElement('b'), t = document.createElement('span'), b = document.createElement('i'), m = document.createElement('small');
+    h3.textContent = x.c.name; t.textContent = sgn(x.lost) + ' s'; b.style.setProperty('--w', clamp(x.lost / mx, 0, 1) * 100 + '%'); const ps = x.txt.map(t => { const p = document.createElement('p'); p.textContent = t; return p; });
+    m.textContent = `${x.vmin} km/h au plus lent (idéal ${x.vref})` + (many ? ` · ton meilleur passage ${sgn(x.best)} s` : ''); e.className = (x.lost < .06 ? 'ok' : '') + (zoomC === x.k ? ' sel' : ''); e.dataset.c = x.k; e.append(h3, t, b, ...ps, m); return e; }));
 }
 
 // ---------- Menus ----------
 function ui() {
   if (wantRot() !== rot) fit();
   app.dataset.s = state; app.classList.toggle('demo', demo); for (const [id, s] of [['gate', 'gate'], ['players', 'players'], ['login', 'login'], ['board', 'board'], ['menu', 'menu'], ['pause', 'pause'], ['debrief', 'debrief'], ['help', 'help']]) $(id).hidden = state !== s; $('hud').hidden = state !== 'run' && state !== 'pause';
-  $('lap').classList.remove('on'); if (state !== 'run') { $('toast').classList.remove('on'); inp.steer = inp.thr = inp.brk = 0; touches.clear(); $('knob').style.transform = ''; }
-  $('toDb').disabled = !lastDebrief; kart.cockpit(cfg.view === 'helmet' && state !== 'menu'); document.querySelectorAll('[data-k]').forEach(b => b.setAttribute('aria-pressed', String(cfg[b.dataset.k]) === b.dataset.v)); if (state === 'debrief') drawDebrief(); if (engine) engine.master.gain.setTargetAtTime(state === 'run' && +cfg.sound ? .5 : 0, engine.ctx.currentTime, .05);
+  $('fsHelp').hidden = true; $('lap').classList.remove('on'); if (state !== 'run') { $('toast').classList.remove('on'); inp.steer = inp.thr = inp.brk = 0; touches.clear(); $('knob').style.transform = ''; }
+  $('toDb').disabled = !hist.length; kart.cockpit(cfg.view === 'helmet' && state !== 'menu'); document.querySelectorAll('[data-k]').forEach(b => b.setAttribute('aria-pressed', String(cfg[b.dataset.k]) === b.dataset.v)); if (state === 'debrief') drawDebrief(); if (engine) engine.master.gain.setTargetAtTime(state === 'run' && +cfg.sound ? .5 : 0, engine.ctx.currentTime, .05);
 }
 function menuTexts() { $('mInfo').textContent = `${Math.round(T.L)} m, ${corners.length} virages, un pont. Tour idéal ${fmt(ref.time)} s.`; $('mBest').textContent = (best ? `Toi : ${fmt(best.time)} s. ` : 'Pas encore de temps. ') + (me && trackBest() ? `Piste : ${fmt(trackBest().time)} s (${trackBest().p.name}).` : ''); }
 
@@ -205,7 +237,7 @@ function resume() {
   if (q && q.id && store.get('key', '')) { acct = q; afterLogin(); } else { state = 'login'; $('lgMsg').textContent = ''; ui(); if (!touchDev) $('lgUser').focus(); }
 }
 function afterLogin() { const c = players.find(p => p.id === store.get('char.' + acct.id, '')); if (c) pick(c); else { state = 'players'; drawPlayers(); ui(); } }
-function logout() { store.set('session', null); store.set('key', ''); acct = null; me = null; best = null; $('lgPw').value = ''; state = 'login'; ui(); }
+function logout() { store.set('session', null); store.set('key', ''); acct = null; me = null; best = null; hist = []; $('lgPw').value = ''; state = 'login'; ui(); }
 $('login').addEventListener('submit', async e => {
   e.preventDefault(); const name = $('lgUser').value.trim().replace(/\s+/g, ' '), id = name.toLowerCase(), pw = $('lgPw').value, m = $('lgMsg'), a = store.get('acct.' + id, null);
   if (!/^[\p{L}\p{N}][\p{L}\p{N} '-]{1,19}$/u.test(name)) { m.textContent = 'Écris ton prénom (2 à 20 lettres).'; return; }
@@ -236,19 +268,21 @@ const initial = a => 'data:image/svg+xml,' + encodeURIComponent(`<svg xmlns="htt
 const trackBest = () => { let o = null; for (const p of people()) { const t = timeOf(p); if (t && (!o || t < o.time)) o = { p, time: t }; } return o; };
 function drawBoard() {
   const rows = people().map(p => { const t = timeOf(p); return { p, b: t && { time: t } }; }).sort((a, b) => (a.b ? a.b.time : 1e9) - (b.b ? b.b.time : 1e9)), top = rows[0] && rows[0].b;
-  $('bdSub').textContent = `${TRACKS[cfg.track].name}, départ vers la ${cfg.rev ? 'droite' : 'gauche'}. Idéal ${fmt(ref.time)} s. ${online ? 'Classement partagé.' : 'Records de cet appareil.'}`;
+  $('bdSub').textContent = `${TRACKS[cfg.track].name}. Idéal ${fmt(ref.time)} s. ${online ? 'Classement partagé.' : 'Records de cet appareil.'}`;
   $('bdList').replaceChildren(...rows.map(({ p, b }, i) => { const li = document.createElement('li'), n = document.createElement('i'), im = new Image(), h = document.createElement('b'), t = document.createElement('span'), g = document.createElement('small'), c = charOf(p); n.textContent = b ? i + 1 : '–'; im.src = c ? c.src : initial(p); im.alt = ''; im.style.borderColor = c ? c.color : '#3a3d44'; h.textContent = p.name; t.textContent = b ? fmt(b.time) + ' s' : 'Pas de temps'; g.textContent = b ? (i ? sgn(b.time - top.time) : 'Record de la piste') : ''; if (p.id === acct?.id) li.className = 'me'; li.append(n, im, h, g, t); return li; }));
 }
 function pick(p) {
-  setTimeout(sync, 0); me = p; cfg.player = p.id; save(); store.set('char.' + acct.id, p.id); best = bestOf(acct); kart.paint(p.color, p.helmet, p.num, p.src); for (const id of ['whoImg', 'hudImg']) { $(id).src = p.src; $(id).style.borderColor = p.color; } $('whoName').textContent = acct.name;
+  setTimeout(sync, 0); me = p; cfg.player = p.id; save(); store.set('char.' + acct.id, p.id); best = bestOf(acct); loadHist(); kart.paint(p.color, p.helmet, p.num, p.src); for (const id of ['whoImg', 'hudImg']) { $(id).src = p.src; $(id).style.borderColor = p.color; } $('whoName').textContent = acct.name;
   demo = false; state = 'menu'; spawn(); menuTexts(); ui();
 }
 let back = 'menu';
 document.addEventListener('click', e => {
+  const li = e.target.closest('#dbList li'); if (li) { zoomC = zoomC === +li.dataset.c ? null : +li.dataset.c; drawDebrief(); return; }
   const b = e.target.closest('button'); if (!b) return; initAudio();
   if (b.dataset.p) { pick(players[+b.dataset.p]); return; }
+  if (b.dataset.n) { span = +b.dataset.n; drawDebrief(); return; }
   if (b.dataset.k) { const k = b.dataset.k, v = b.dataset.v, num = typeof cfg[k] === 'number'; cfg[k] = num ? +v : v; save(); if (k === 'rev' || k === 'track') loadTrack(); ui(); return; }
-  const f = { go: () => start(false), demo: () => start(true), pauseB: () => { state = 'pause'; ui(); }, resume: () => { state = 'run'; ui(); }, again: () => { const d = demo; start(d); }, quit: () => { state = 'menu'; demo = false; spawn(); menuTexts(); ui(); }, toDb: () => { back = 'pause'; state = 'debrief'; ui(); }, lap: () => { back = 'run'; state = 'debrief'; ui(); }, dbClose: () => { state = back === 'run' ? 'run' : 'pause'; ui(); }, dbQuit: () => f.quit(), boardB: () => { state = 'board'; drawBoard(); ui(); sync(); }, bdClose: () => { state = 'menu'; ui(); }, acctB: logout, who: () => { state = 'players'; drawPlayers(); ui(); }, howB: () => { back = 'menu'; state = 'help'; ui(); }, hClose: () => { state = 'menu'; ui(); }, viewB: () => { const o = ['chase', 'helmet', 'top']; cfg.view = o[(o.indexOf(cfg.view) + 1) % 3]; save(); ui(); }, resetB: () => { spawn((hint - 6 + T.N) % T.N); toast('Remis en piste : le chrono repart à la ligne', 1800); } }; f[b.id]?.();
+  const f = { go: () => start(false), demo: () => start(true), pauseB: () => { state = 'pause'; ui(); }, resume: () => { state = 'run'; ui(); }, again: () => { const d = demo; start(d); }, quit: () => { state = 'menu'; demo = false; spawn(); menuTexts(); ui(); }, toDb: () => { back = 'pause'; zoomC = null; state = 'debrief'; ui(); }, coachB: () => { back = 'menu'; zoomC = null; state = 'debrief'; ui(); }, dbZoom: () => { zoomC = null; drawDebrief(); }, fsB: fullscreen, fsB2: fullscreen, fsClose: () => { $('fsHelp').hidden = true; }, lap: () => { back = 'run'; zoomC = null; span = 1; state = 'debrief'; ui(); }, dbClose: () => { if (back === 'menu') start(false); else { state = back === 'run' ? 'run' : 'pause'; ui(); } }, dbQuit: () => f.quit(), boardB: () => { state = 'board'; drawBoard(); ui(); sync(); }, bdClose: () => { state = 'menu'; ui(); }, acctB: logout, who: () => { state = 'players'; drawPlayers(); ui(); }, howB: () => { back = 'menu'; state = 'help'; ui(); }, hClose: () => { state = 'menu'; ui(); }, viewB: () => { const o = ['chase', 'helmet', 'top']; cfg.view = o[(o.indexOf(cfg.view) + 1) % 3]; save(); ui(); }, resetB: () => { spawn((hint - 6 + T.N) % T.N); toast('Remis en piste : le chrono repart à la ligne', 1800); } }; f[b.id]?.();
 });
 
 // ---------- Commandes tactiles ----------
@@ -297,8 +331,31 @@ function frame(now) {
   kart.updateMatrixWorld(); for (const k of [0, 1]) { const p = kart.rear(k ? 1 : -1); if (state === 'run' && surf.out < 0 && (car.lock || car.slide > .25) && Math.hypot(car.u, car.w) > 3) skids.mark(lastR[k], p); lastR[k].copy(p); }
   paint(); ghostPose(lapT); camera(dt); if (state === 'run' || state === 'pause') hud(); sound(); renderer.render(scene, cam);
 }
-window.__game = { get ads() { return world.ads.map(g => g.info); }, at(i) { Object.assign(car, C.placeKart(T, L, ((i % T.N) + T.N) % T.N)); }, get s() { return { state, lapT, lapNo, laps, v: car.u, i: loc.i, n: loc.n, out: surf.out, slide: car.slide, best: best?.time, ref: ref.time, corners, lastDebrief, calls: renderer.info.render, inp, dem, rot, VW, VH }; }, tick(n) { for (let q = 0; q < n; q++) tick(); }, bot(sc, n) { const o = L.v; const f = L.v.map(v => v * sc); for (let q = 0; q < n && state === 'run'; q++) { L.v = f; const a = P.autopilot(T, L, car, loc); L.v = o; Object.assign(inp, a); tick(); } Object.assign(inp, { steer: 0, thr: 0, brk: 0 }); } };
+window.__game = { get ads() { return world.ads.map(g => g.info); }, at(i) { i = ((i % T.N) + T.N) % T.N; Object.assign(car, C.placeKart(T, L, i)); hint = i; }, get s() { return { state, lapT, lapNo, laps, v: car.u, i: loc.i, n: loc.n, out: surf.out, slide: car.slide, best: best?.time, ref: ref.time, corners, lastDebrief, calls: renderer.info.render, inp, dem, rot, VW, VH }; }, tick(n) { for (let q = 0; q < n; q++) tick(); }, bot(sc, n) { const o = L.v; const f = L.v.map(v => v * sc); for (let q = 0; q < n && state === 'run'; q++) { L.v = f; const a = P.autopilot(T, L, car, loc); L.v = o; Object.assign(inp, a); tick(); } Object.assign(inp, { steer: 0, thr: 0, brk: 0 }); } };
 addEventListener('resize', fit); addEventListener('orientationchange', () => setTimeout(fit, 250));
 loadTrack(); fit(); ui(); $('load').remove(); requestAnimationFrame(frame); { const p = store.get('pass', ''); if (p) enter(p, true); }
-const standalone = navigator.standalone || matchMedia('(display-mode: standalone)').matches || matchMedia('(display-mode: fullscreen)').matches; let framed = true; try { framed = window.top !== window; } catch { } if (touchDev && !standalone && !framed) $('a2hs').hidden = false;
+const standalone = navigator.standalone || matchMedia('(display-mode: standalone)').matches || matchMedia('(display-mode: fullscreen)').matches; let framed = true; try { framed = window.top !== window; } catch { }
+// ---------- Plein écran ----------
+// Là où le navigateur le permet (Android, iPad, ordinateur), le bouton masque vraiment ses barres.
+// Sur iPhone, aucune page n'en a le droit : le bouton explique comment lancer le jeu depuis l'écran d'accueil, où il n'y a plus de barres.
+const fsRoot = document.documentElement, fsReq = fsRoot.requestFullscreen || fsRoot.webkitRequestFullscreen, fsNow = () => document.fullscreenElement || document.webkitFullscreenElement;
+function fsLabel() { const on = !!fsNow(); for (const id of ['fsB', 'fsB2']) $(id).textContent = on ? 'Quitter le plein écran' : 'Plein écran'; document.querySelectorAll('#fsB,.fs').forEach(e => e.hidden = !!standalone || framed); }
+function fsGuide() {
+  const ua = navigator.userAgent, ios = /iPhone|iPad|iPod/.test(ua) || (navigator.maxTouchPoints > 1 && /Macintosh/.test(ua)), chrome = /CriOS/.test(ua), other = /FxiOS|EdgiOS/.test(ua), li = t => { const e = document.createElement('li'); e.innerHTML = t; return e; };
+  $('fsWhy').textContent = ios ? `Sur iPhone, ${chrome ? 'Chrome' : other ? 'ce navigateur' : 'Safari'} ne laisse aucune page masquer ses barres. Lancé depuis l'écran d'accueil, le jeu prend tout l'écran :` : 'Ce navigateur refuse le plein écran. Installe le jeu pour le lancer sans barres :';
+  $('fsSteps').replaceChildren(...(ios ? [chrome ? 'Touche <b>Partager</b>, au bout de la barre d\'adresse.' : 'Touche <b>Partager</b>, le carré avec une flèche vers le haut (ou d\'abord le bouton ⋯).', chrome ? 'Choisis <b>Ajouter à l\'écran d\'accueil</b>.' : 'Fais défiler et choisis <b>Sur l\'écran d\'accueil</b>, puis Ajouter.', 'Ouvre le jeu avec sa nouvelle icône.'] : ['Ouvre le menu du navigateur.', 'Choisis <b>Installer</b> ou <b>Ajouter à l\'écran d\'accueil</b>.', 'Ouvre le jeu avec sa nouvelle icône.']).map(li));
+  $('fsNote').textContent = 'La première fois, redonne le mot de passe du jeu puis ton prénom et ton mot de passe.'; $('fsHelp').hidden = false;
+}
+async function fullscreen() {
+  if (fsNow()) { (document.exitFullscreen || document.webkitExitFullscreen).call(document); return; }
+  if (fsReq) {
+    // certains navigateurs ne répondent ni oui ni non : on regarde le résultat au bout d'une seconde
+    let ok = false; const later = ms => new Promise(r => setTimeout(() => r(!!fsNow()), ms));
+    try { const p = fsReq.call(fsRoot, { navigationUI: 'hide' }); ok = await (p && p.then ? Promise.race([p.then(() => true), later(1200)]) : later(700)); } catch { }
+    if (ok || fsNow()) { try { await screen.orientation.lock('landscape'); } catch { } return; }
+  }
+  fsGuide();
+}
+for (const ev of ['fullscreenchange', 'webkitfullscreenchange']) document.addEventListener(ev, () => { fsLabel(); setTimeout(fit, 60); });
+fsLabel();
 if (!framed && 'serviceWorker' in navigator && isSecureContext) navigator.serviceWorker.register('sw.js').catch(() => { });

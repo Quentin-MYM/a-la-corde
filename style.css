@@ -12,7 +12,7 @@ h1{font-size:40px;line-height:1;font-weight:800;font-style:italic;margin:0;lette
 .panel{position:absolute;background:#fff;z-index:5}
 .scroll{overflow-y:auto;-webkit-overflow-scrolling:touch;touch-action:pan-x pan-y;overscroll-behavior:contain}
 .side{left:0;top:0;bottom:0;width:min(400px,54%);padding:calc(16px + var(--t)) 20px calc(14px + var(--b)) calc(20px + var(--l));box-sizing:content-box;width:min(360px,46%);display:flex;flex-direction:column;gap:11px;border-right:10px solid;border-image:repeating-linear-gradient(var(--red) 0 26px,#fff 26px 52px) 10}
-.side h1{margin-top:auto}.side>p:last-of-type{margin-bottom:auto}#mInfo,#mBest,#a2hs{color:var(--mute)}
+.side h1{margin-top:auto}.side>:last-child{margin-bottom:auto}#mInfo,#mBest{color:var(--mute)}
 .seg{display:flex;gap:4px;margin:0;background:#eceae4;border-radius:8px;padding:3px}.seg button{flex:1;padding:4px 6px;line-height:1.1;min-height:44px;font-size:15px;border-radius:6px;color:#3b3d44}.seg [aria-pressed=true]{background:var(--ink);color:#fff}
 .row{display:flex;gap:8px;flex-wrap:nowrap}.main{background:var(--red);color:#fff;font-size:20px;font-weight:700;min-height:50px;flex:1.3;padding:0 18px}.alt{background:#eceae4;min-height:50px;flex:1;padding:0 8px;line-height:1.1}
 .tight .side{gap:7px;padding-top:calc(8px + var(--t));padding-bottom:calc(8px + var(--b))}.tight .side h1{font-size:30px}.tight .side .main,.tight .side .alt{min-height:44px}
@@ -63,3 +63,13 @@ input{-webkit-user-select:text;user-select:text;font:inherit;font-size:20px;colo
 #refs{font-size:15px}
 .phead{display:flex;justify-content:space-between;align-items:center;gap:12px}.phead .alt{flex:none}
 #login>input{background:#eceae4;width:100%}
+
+/* Coach : choix du nombre de tours, gros plan sur un virage */
+.full .l{position:relative}#dbZoom{position:absolute;left:calc(10px + var(--l));top:calc(10px + var(--t));background:var(--ink);color:#fff;min-height:38px;border-radius:19px;font-size:15px}
+#dbSpan{flex:none}#dbSpan button{min-height:36px;font-size:14px;padding:2px 4px}
+#dbList li{cursor:pointer;padding:7px 6px}#dbList li.sel{background:#f4f2ec;box-shadow:inset 4px 0 var(--red)}#dbList small{grid-column:1/-1;color:var(--mute);font-size:13px;line-height:1.2}
+.rr header p{font-size:14px}
+.row.sm .alt{min-height:40px;font-size:15px}.tight .side .row.sm .alt{min-height:36px}
+#fsHelp{z-index:8;box-shadow:0 0 0 100vmax rgba(23,24,28,.55)}#fsHelp h1{font-size:30px}#fsSteps{margin:0;padding-left:22px;display:grid;gap:5px}#fsSteps b{font-weight:700}#fsNote{font-size:14px}
+.key .dot{width:10px;height:10px;border-radius:50%;border:1px solid var(--ink)}.key .bar{width:4px;height:14px;background:#fff;border:1px solid var(--ink)}.key span{margin-left:auto}
+#dbList p+p{margin-top:3px}
