@@ -98,9 +98,10 @@
     <ul class="how"><li><i style="background:#21db52"></i><span><b>Vert</b> : accélère à fond.</span></li><li><i style="background:#ff940a"></i><span><b>Orange</b> : lève le pied, sans freiner.</span></li><li><i style="background:#ff211a"></i><span><b>Rouge</b> : freine.</span></li><li><i class="cone" style="--c:#1f6fe0"></i><span><b>Cône bleu</b> : commence à tourner ici.</span></li><li><i class="cone" style="--c:#ffd21a"></i><span><b>Cône jaune</b> : la corde, frôle ce point.</span></li></ul>
     <p>Les couleurs tiennent compte de ta vitesse réelle : si tu arrives trop vite, le rouge vient plus tôt.</p>
     <p>Pouce gauche n'importe où à gauche pour tourner. Pouce droit sur Gaz ou Frein : plus tu appuies haut, plus c'est fort. Comme sur le vrai SR4, le frein coupe les gaz.</p>
-    <button id="hClose" class="main">Compris</button>
+    <div class="row"><button id="hClose" class="main">Compris</button><button id="introB" class="alt">Revoir l'intro</button></div>
   </section>
 </div>
+<div id="intro" hidden><button id="introPlay" hidden aria-label="Lancer la vidéo"></button><span id="introSkip">Passer ›</span></div>
 <script>addEventListener('error',function(e){var l=document.getElementById('load');if(l)l.textContent='Le jeu n\'a pas pu démarrer sur ce navigateur. '+(e.message||'')})</script>
 <script type="module" src="js/main.js"></script>
 </body>

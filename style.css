@@ -73,3 +73,9 @@ input{-webkit-user-select:text;user-select:text;font:inherit;font-size:20px;colo
 #fsHelp{z-index:8;box-shadow:0 0 0 100vmax rgba(23,24,28,.55)}#fsHelp h1{font-size:30px}#fsSteps{margin:0;padding-left:22px;display:grid;gap:5px}#fsSteps b{font-weight:700}#fsNote{font-size:14px}
 .key .dot{width:10px;height:10px;border-radius:50%;border:1px solid var(--ink)}.key .bar{width:4px;height:14px;background:#fff;border:1px solid var(--ink)}.key span{margin-left:auto}
 #dbList p+p{margin-top:3px}
+/* Vidéo d'introduction : plein écran, un toucher pour passer */
+#intro{position:fixed;inset:0;z-index:50;background:#000;display:grid;place-items:center;cursor:pointer;font:600 16px/1 "Barlow Semi Condensed","Avenir Next Condensed",system-ui,sans-serif}
+#intro video{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;background:#000}
+#introSkip{position:absolute;right:calc(14px + env(safe-area-inset-right,0px));bottom:calc(18px + env(safe-area-inset-bottom,0px));padding:10px 16px;border-radius:20px;background:rgba(23,24,28,.72);color:#fff}
+#introPlay{position:relative;width:96px;height:96px;min-height:0;padding:0;border-radius:50%;background:rgba(255,255,255,.92)}
+#introPlay::after{content:"";position:absolute;left:38px;top:28px;border:20px solid transparent;border-left:30px solid #17181c;border-right:0}

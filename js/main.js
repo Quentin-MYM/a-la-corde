@@ -213,17 +213,33 @@ let pubs = [];
 async function unlock(pw) {
   const r = await fetch('players.json'); if (!r.ok) throw new Error('réseau'); const f = await r.json(), S = crypto.subtle, k = await S.deriveKey({ name: 'PBKDF2', hash: 'SHA-256', salt: bytes(f.s), iterations: f.n }, await S.importKey('raw', new TextEncoder().encode(pw), 'PBKDF2', false, ['deriveKey']), { name: 'AES-GCM', length: 256 }, false, ['decrypt']);
   let d; try { d = await S.decrypt({ name: 'AES-GCM', iv: bytes(f.i) }, k, bytes(f.d)); } catch { return false; }
+  gateKey = k;
   const o = JSON.parse(new TextDecoder().decode(d)); players = o.players || o; pubs = (o.pubs || []).map(b => 'data:image/jpeg;base64,' + b); world.setAds(pubs); for (const p of players) p.src = 'data:image/jpeg;base64,' + p.img; return true;
 }
 async function enter(pw, auto) {
   const m = $('gMsg'), b = $('gGo'); pw = pw.trim().toLowerCase(); if (!pw) return; b.disabled = true; m.textContent = 'Vérification…';
   try {
-    if (await unlock(pw)) { store.set('pass', pw); sync(); $('pw').blur(); m.textContent = ''; scrollTo(0, 0); resume(); }
+    if (await unlock(pw)) { store.set('pass', pw); sync(); $('pw').blur(); m.textContent = ''; scrollTo(0, 0); resume(); if (!auto) intro(); }
     else { m.textContent = auto ? '' : 'Ce n\'est pas le bon mot de passe.'; if (!auto) $('pw').select(); }
   } catch { m.textContent = crypto.subtle ? 'Connexion impossible. Réessaie.' : 'Ouvre le jeu avec une adresse en https.'; }
   b.disabled = false;
 }
-$('gate').addEventListener('submit', e => { e.preventDefault(); enter($('pw').value); });
+$('gate').addEventListener('submit', e => { e.preventDefault(); introPrime(); enter($('pw').value); });
+// ---------- Vidéo d'introduction : jouée une fois le mot de passe trouvé, chiffrée comme les photos ----------
+let gateKey = null, introBuf = null, introEl = null, introEnd = null;
+const introFetch = () => introBuf ||= fetch('intro.bin').then(r => r.ok ? r.arrayBuffer() : null).catch(() => null);
+// À appeler pendant le geste (touche Entrer) : le téléphone accepte ensuite de lancer la vidéo avec le son.
+function introPrime() { introFetch(); if (introEl) return; const v = introEl = document.createElement('video'); v.playsInline = true; v.setAttribute('playsinline', ''); v.setAttribute('webkit-playsinline', ''); v.preload = 'auto'; $('intro').prepend(v); try { v.load(); } catch { } }
+async function intro() {
+  const buf = await introFetch(); if (!buf || !gateKey || introEnd) return;
+  let d; try { d = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: new Uint8Array(buf, 0, 12) }, gateKey, new Uint8Array(buf, 12)); } catch { return; }
+  introPrime(); const v = introEl, box = $('intro'), url = URL.createObjectURL(new Blob([d], { type: 'video/mp4' }));
+  introEnd = () => { introEnd = null; v.onended = v.onerror = null; v.pause(); v.removeAttribute('src'); try { v.load(); } catch { } URL.revokeObjectURL(url); box.hidden = true; };
+  v.onended = v.onerror = () => introEnd?.(); v.muted = false; v.src = url; box.hidden = false; $('introPlay').hidden = true;
+  // si le téléphone refuse le lancement automatique avec le son, un bouton de lecture apparaît
+  try { await v.play(); } catch { if (introEnd) $('introPlay').hidden = false; }
+}
+$('intro').addEventListener('click', e => { e.stopPropagation(); if (e.target.closest('#introPlay')) { $('introPlay').hidden = true; introEl.play().catch(() => introEnd?.()); } else introEnd?.(); });
 function drawPlayers() {
   $('pList').replaceChildren(...players.map((p, i) => { const b = document.createElement('button'), im = new Image(), n = document.createElement('i'), h = document.createElement('b'), k = document.createElement('span'), t = document.createElement('span'), w = document.createElement('div'); b.dataset.p = i; b.style.setProperty('--c', p.color); im.src = p.src; im.alt = ''; n.textContent = p.num; w.append(im, n); h.textContent = p.name; k.textContent = p.nick; t.className = 'rec'; b.append(w, h, k); b.setAttribute('aria-pressed', String(cfg.player === p.id)); return b; }));
 }
@@ -282,7 +298,7 @@ document.addEventListener('click', e => {
   if (b.dataset.p) { pick(players[+b.dataset.p]); return; }
   if (b.dataset.n) { span = +b.dataset.n; drawDebrief(); return; }
   if (b.dataset.k) { const k = b.dataset.k, v = b.dataset.v, num = typeof cfg[k] === 'number'; cfg[k] = num ? +v : v; save(); if (k === 'rev' || k === 'track') loadTrack(); ui(); return; }
-  const f = { go: () => start(false), demo: () => start(true), pauseB: () => { state = 'pause'; ui(); }, resume: () => { state = 'run'; ui(); }, again: () => { const d = demo; start(d); }, quit: () => { state = 'menu'; demo = false; spawn(); menuTexts(); ui(); }, toDb: () => { back = 'pause'; zoomC = null; state = 'debrief'; ui(); }, coachB: () => { back = 'menu'; zoomC = null; state = 'debrief'; ui(); }, dbZoom: () => { zoomC = null; drawDebrief(); }, fsB: fullscreen, fsB2: fullscreen, fsClose: () => { $('fsHelp').hidden = true; }, lap: () => { back = 'run'; zoomC = null; span = 1; state = 'debrief'; ui(); }, dbClose: () => { if (back === 'menu') start(false); else { state = back === 'run' ? 'run' : 'pause'; ui(); } }, dbQuit: () => f.quit(), boardB: () => { state = 'board'; drawBoard(); ui(); sync(); }, bdClose: () => { state = 'menu'; ui(); }, acctB: logout, who: () => { state = 'players'; drawPlayers(); ui(); }, howB: () => { back = 'menu'; state = 'help'; ui(); }, hClose: () => { state = 'menu'; ui(); }, viewB: () => { const o = ['chase', 'helmet', 'top']; cfg.view = o[(o.indexOf(cfg.view) + 1) % 3]; save(); ui(); }, resetB: () => { spawn((hint - 6 + T.N) % T.N); toast('Remis en piste : le chrono repart à la ligne', 1800); } }; f[b.id]?.();
+  const f = { go: () => start(false), demo: () => start(true), pauseB: () => { state = 'pause'; ui(); }, resume: () => { state = 'run'; ui(); }, again: () => { const d = demo; start(d); }, quit: () => { state = 'menu'; demo = false; spawn(); menuTexts(); ui(); }, toDb: () => { back = 'pause'; zoomC = null; state = 'debrief'; ui(); }, coachB: () => { back = 'menu'; zoomC = null; state = 'debrief'; ui(); }, dbZoom: () => { zoomC = null; drawDebrief(); }, fsB: fullscreen, fsB2: fullscreen, fsClose: () => { $('fsHelp').hidden = true; }, lap: () => { back = 'run'; zoomC = null; span = 1; state = 'debrief'; ui(); }, dbClose: () => { if (back === 'menu') start(false); else { state = back === 'run' ? 'run' : 'pause'; ui(); } }, dbQuit: () => f.quit(), boardB: () => { state = 'board'; drawBoard(); ui(); sync(); }, bdClose: () => { state = 'menu'; ui(); }, acctB: logout, who: () => { state = 'players'; drawPlayers(); ui(); }, howB: () => { back = 'menu'; state = 'help'; ui(); }, hClose: () => { state = 'menu'; ui(); }, introB: () => { introPrime(); intro(); }, viewB: () => { const o = ['chase', 'helmet', 'top']; cfg.view = o[(o.indexOf(cfg.view) + 1) % 3]; save(); ui(); }, resetB: () => { spawn((hint - 6 + T.N) % T.N); toast('Remis en piste : le chrono repart à la ligne', 1800); } }; f[b.id]?.();
 });
 
 // ---------- Commandes tactiles ----------
@@ -333,7 +349,7 @@ function frame(now) {
 }
 window.__game = { get ads() { return world.ads.map(g => g.info); }, at(i) { i = ((i % T.N) + T.N) % T.N; Object.assign(car, C.placeKart(T, L, i)); hint = i; }, get s() { return { state, lapT, lapNo, laps, v: car.u, i: loc.i, n: loc.n, out: surf.out, slide: car.slide, best: best?.time, ref: ref.time, corners, lastDebrief, calls: renderer.info.render, inp, dem, rot, VW, VH }; }, tick(n) { for (let q = 0; q < n; q++) tick(); }, bot(sc, n) { const o = L.v; const f = L.v.map(v => v * sc); for (let q = 0; q < n && state === 'run'; q++) { L.v = f; const a = P.autopilot(T, L, car, loc); L.v = o; Object.assign(inp, a); tick(); } Object.assign(inp, { steer: 0, thr: 0, brk: 0 }); } };
 addEventListener('resize', fit); addEventListener('orientationchange', () => setTimeout(fit, 250));
-loadTrack(); fit(); ui(); $('load').remove(); requestAnimationFrame(frame); { const p = store.get('pass', ''); if (p) enter(p, true); }
+loadTrack(); fit(); ui(); $('load').remove(); requestAnimationFrame(frame); { const p = store.get('pass', ''); if (p) enter(p, true); else introFetch(); }
 const standalone = navigator.standalone || matchMedia('(display-mode: standalone)').matches || matchMedia('(display-mode: fullscreen)').matches; let framed = true; try { framed = window.top !== window; } catch { }
 // ---------- Plein écran ----------
 // Là où le navigateur le permet (Android, iPad, ordinateur), le bouton masque vraiment ses barres.
