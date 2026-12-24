@@ -2,11 +2,11 @@
 <html lang="fr">
 <head>
 <meta charset="utf-8">
-<title>Porsche Club Bretagne</title>
+<title>Porsche Club Bretagne Simulator</title>
 <meta name="claude:search" content="A 3D karting trainer game for iPhone in landscape, in French, opened with a password. The player picks one of seven drivers. The player drives a rental kart on a real track traced from an aerial photo, with a touch joystick, gas and brake pedals, and follows a racing line coloured green, orange and red. It gives a lap time, a ghost kart and a corner-by-corner debrief. Also known as a racing line simulator or karting game.">
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
 <meta name="apple-mobile-web-app-capable" content="yes"><meta name="mobile-web-app-capable" content="yes">
-<meta name="apple-mobile-web-app-title" content="Porsche Club Bretagne"><meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Porsche Club Bretagne Simulator"><meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="robots" content="noindex,nofollow">
 <meta name="theme-color" content="#17181c">
 <link rel="manifest" href="manifest.webmanifest"><link rel="apple-touch-icon" href="icons/icon-180.png"><link rel="icon" href="icons/icon-192.png">
@@ -35,7 +35,7 @@
 
   <form id="gate" class="panel" autocomplete="off">
     <img class="gLogo" src="icons/icon-192.png" alt="">
-    <h1>Porsche Club Bretagne</h1>
+    <h1>Porsche Club Bretagne<small>Simulator</small></h1>
     <p class="gSub">Le jeu de karting du club. Accès réservé aux membres.</p>
     <label for="pw">Mot de passe</label>
     <div class="row"><input id="pw" type="password" autocapitalize="none" autocorrect="off" spellcheck="false" enterkeyhint="go"><button id="gGo" class="main">Entrer</button></div>
@@ -44,7 +44,7 @@
 
   <section id="players" class="panel" hidden>
     <header class="phead"><div><h1>Qui es-tu ?</h1><p id="pSub">Choisis ton personnage : il est protégé par ton mot de passe. L'invité joue sans compte.</p></div><img id="pClub" alt="" hidden><button id="acctB" class="alt" hidden>Me déconnecter</button></header>
-    <div id="pList"></div>
+    <div id="pWrap"><div id="pList"></div></div>
     <p id="pMsg" role="status"></p>
   </section>
 
@@ -56,6 +56,18 @@
     <div class="row sm"><button type="button" id="lgBack" class="alt">‹ Retour</button><button type="button" id="lgLost" class="alt">Mot de passe oublié ?</button></div>
   </form>
 
+  <section id="kgAsk" class="panel mid scroll" hidden>
+    <div id="kgFig"></div>
+    <div class="kgBody">
+      <h1 id="kgTitle">Ton poids ?</h1>
+      <p>Comme en vrai, ton kart accélère et freine selon ton poids. Compte ta tenue : environ 3 kg de plus avec le casque et la combinaison.</p>
+      <div class="kgRow"><button id="kgM" class="alt" aria-label="Un kilo de moins">−</button><output id="kgBig" for="kgR">80 kg</output><button id="kgPl" class="alt" aria-label="Un kilo de plus">+</button></div>
+      <input id="kgR" type="range" min="45" max="130" step="1" value="80" aria-label="Poids en kilos">
+      <p class="kgNote">Il reste sur ce téléphone et se change dans les réglages.</p>
+      <button id="kgOk" class="main">C'est parti</button>
+    </div>
+  </section>
+
   <section id="board" class="panel mid scroll" hidden>
     <header><div><h1>Classement</h1><p id="bdSub"></p></div><button id="bdClose" class="main">Fermer</button></header>
     <ol id="bdList"></ol>
@@ -64,7 +76,7 @@
   </section>
 
   <section id="menu" class="panel side scroll">
-    <header><h1>Porsche Club Bretagne</h1><button id="who" aria-label="Changer de joueur"><img id="whoImg" alt=""><span id="whoName"></span></button></header>
+    <header><h1>Porsche Club Bretagne<small>Simulator</small></h1><button id="who" aria-label="Changer de joueur"><img id="whoImg" alt=""><span id="whoName"></span></button></header>
     <p id="mInfo"></p>
     <div class="seg" role="group" aria-label="Piste"><button data-k="track" data-v="0">Lohéac</button><button data-k="track" data-v="1">Roazhon</button></div>
     <h2 id="mPlace">Lohéac, Les Clos d'Ahaut</h2>
@@ -106,7 +118,7 @@
       <dt>Direction</dt><dd class="seg"><button data-k="sens" data-v="0">Douce</button><button data-k="sens" data-v="1">Normale</button><button data-k="sens" data-v="2">Vive</button></dd>
       <dt>Volant</dt><dd class="seg"><button data-k="tilt" data-v="0">Au pouce</button><button data-k="tilt" data-v="1">En inclinant le téléphone</button></dd>
       <dt>Gaz</dt><dd class="seg"><button data-k="auto" data-v="0">À la pédale</button><button data-k="auto" data-v="1">Automatique</button></dd>
-      <dt>Poids</dt><dd class="seg kg"><button id="kgM" aria-label="Moins lourd">−</button><b id="kgV">80 kg</b><button id="kgP" aria-label="Plus lourd">+</button></dd>
+      <dt>Poids</dt><dd class="seg"><button id="kgB"><b id="kgV">80 kg</b> · Modifier</button></dd>
       <dt>Son</dt><dd class="seg"><button data-k="sound" data-v="1">Oui</button><button data-k="sound" data-v="0">Non</button></dd>
       <dt class="fs">Écran</dt><dd class="seg fs"><button id="fsB2">Plein écran</button></dd>
     </dl>
@@ -168,7 +180,7 @@
     <p>Les pneus, ce sont les quatre barres à côté de la vitesse. Bleu : froids, ils accrochent moins pendant le premier tour. Vert : en température. Orange puis rouge : tu glisses trop, ils surchauffent et accrochent moins. Écoute-les : ils frottent juste avant de décrocher. La piste accroche mieux sur la trajectoire, là où la gomme est déposée ; les vibreurs se prennent avec deux roues, ils secouent et accrochent un peu moins.</p>
     <p>Le fantôme bleu se choisit dans les réglages : le tour idéal, ton record, ou le record de la piste, c'est-à-dire le tour du joueur le plus rapide (hors invité), rejoué avec sa trajectoire. Le temps qu'il représente est en bleu en haut à droite.</p>
     <p><b>Course en ligne</b> (bouton En ligne) : l'un crée un salon et donne son code de 4 lettres aux autres, ou leur envoie le lien. L'hôte choisit la piste et le nombre de tours puis donne le départ. Chacun roule sur son téléphone ; les autres karts sont des fantômes, on se traverse. Le chrono de course ne s'arrête pas, même en pause. Les tours comptent pour tes records comme d'habitude.</p>
-    <p>Dans les réglages, donne ton poids avec l'équipement : un pilote lourd accélère moins fort et freine plus long. Ton tour idéal et tes repères sont calculés pour toi.</p>
+    <p>Le jeu te demande ton poids la première fois que tu choisis ton pilote, et tu peux le changer dans les réglages. Un pilote lourd accélère moins fort et freine plus long : ton tour idéal et tes repères sont calculés pour toi.</p>
     <p>Dans les réglages : tourner en inclinant le téléphone comme un volant (frein sous le pouce gauche, gaz sous le droit), et le gaz automatique, où il ne reste qu'à freiner.</p>
     <p>Mode IRL : sur le vrai circuit, le téléphone en poche enregistre ta position et tes mouvements, puis le coach compare tes tours, section par section. Position du circuit : © les contributeurs d'OpenStreetMap.</p>
     <p>Le chrono est découpé en sections. À la fin de chacune, son temps s'affiche : violet si c'est le record de tous les joueurs, vert si c'est ton record.</p>
