@@ -9,18 +9,24 @@
 export const KART = {
   mass: 228,        // kart 148 kg + pilote équipé 80 kg
   wheelbase: 1.05, a: .60, b: .45, // centre de gravité : 57 % du poids sur l'arrière
-  h: .23, track: 1.12, iz: 66,
+  h: .23, track: 1.12, trackF: 1.0, iz: 66, // hauteur du centre de gravité, voie arrière, voie avant (m)
   // pneus durs de location sur enrobé sec : l'avant, plus étroit, décroche le premier (le kart sous-vire)
-  muF: 1.14, muR: 1.30, ls: .35, muSlide: .8,
+  muF: .92, muR: 1.45, muX: .93, ls: .03,   // ls : ce qu'un pneu perd d'adhérence, en proportion, quand sa charge double
+  pkF: .149, pkR: .164,            // glissement au pic d'adhérence : dérive de 8,5° à l'avant, 9,4° à l'arrière (et autant de glissement en long)
+  relF: .25, relR: .35, relK: .25, // longueur de roulage (m) qu'il faut au pneu pour donner sa force ; relK : part donnée tout de suite
   ratio: 3.5, rWheel: .14, eff: .9, stall: 2150, idle: 1500, govA: 3710, govB: 4130, lag: .12,
   cda: .39, roll: .2, engineBrake: .42,
-  brakeForce: 1650, // frein à fond, sur le seul essieu arrière (N) : de quoi bloquer les roues, comme sur le vrai kart
+  brakeForce: 1610, // frein à fond, sur le seul essieu arrière (N) : de quoi bloquer les roues, comme sur le vrai kart
   brakeLock: .77,   // part de la pédale où l'essieu commence à se bloquer, en ligne droite sur le sec : le meilleur freinage est juste en dessous
-  brakeRef: 1180,   // force de freinage du pilote automatique et du tour de référence (N), sous le blocage
+  brakeRef: 1150,   // force de freinage du pilote automatique et du tour de référence (N), sous le blocage
   steerLag: .8,     // retard (s) de la démultiplication de la direction quand le kart ralentit
-  axle: 12, jack: 1500, rollR: .7, // essieu rigide : la roue arrière intérieure doit se délester pour que le kart tourne
+  axleI: .06,       // inertie de l'essieu arrière, avec ses roues, son disque et sa couronne (kg·m²)
+  rollF: .3, jack: 1500, // part du transfert de charge en virage reprise par l'avant ; charge que le braquage retire à la roue arrière intérieure (N par radian)
+  steerK: 1.15, steerA: .1, steerB: .22, // direction : marge au-delà de l'angle géométrique, plage utile, fin de course
   // valeurs équivalentes, mesurées sur le modèle complet, pour calculer la trajectoire idéale
-  aLat: 10.7, aBrake: 5.1, scrub: 1
+  // aLat : appui maximal, gaz en partie ouverts (m/s²) ; aCoast : part qu'il en reste pied levé ; gg : appui perdu par m/s² de freinage ;
+  // aBrake : freinage en ligne juste sous le blocage ; scrub : ce que coûte un virage
+  aLat: 10.8, aCoast: .84, gg: .82, aBrake: 5.0, scrub: 1
 };
 const G = KART, clamp = (x, a, b) => x < a ? a : x > b ? b : x, GRAV = 9.81;
 export const rpmAt = v => Math.abs(v) / G.rWheel * G.ratio * 9.549;
@@ -33,13 +39,10 @@ export const engineAcc = v => {
 export const dragAcc = v => G.cda * v * v / G.mass + G.roll;
 // Frein moteur : faible, et nul dès que l'embrayage décolle (sous ~25 km/h le kart est en roue libre)
 export const engineBrakeAcc = v => G.engineBrake * clamp((Math.abs(v) - 6.2) / 2, 0, 1);
-// Courbes des pneus (force latérale / force maximale selon l'angle de dérive) : pic vers 8,5° à l'avant, 9,5° à l'arrière.
-// Passé le pic, la gomme dure glisse et accroche moins : -7 % à 20° de dérive, -12 % à 30°, -17 % à 45°.
-// Trop braquer ou partir en travers se paie donc en adhérence et en vitesse, comme en vrai.
-const curve = (B, E) => a => { const x = B * Math.abs(a), f = Math.sin(1.5 * Math.atan(x - E * (x - Math.atan(x)))); return a < 0 ? -f : f; };
-const tyreF = curve(13.93, .36), tyreR = curve(13.87, .49), PEAK = .15;
-// Ce que coûte un virage : les pneus travaillent en dérive, la résultante freine le kart (jusqu'à ~1,4 m/s² à la limite)
-export const scrubAcc = (ay, A = G.aLat) => { const x = Math.min(.995, Math.abs(ay) / A); return G.scrub * Math.abs(ay) * Math.tan(Math.asin(x) / 1.33) / 15.7; };
+// Courbe des pneus (force / force maximale selon le glissement, 1 = glissement du pic) : passé le pic, la gomme dure glisse et accroche
+// moins : -6 % à 20° de dérive, -12 % à 30°, -17 % à 45°, -20 % roue bloquée. Trop braquer, partir en travers ou bloquer se paie donc.
+// Ce que coûte un virage : les pneus travaillent en dérive et la roue arrière intérieure frotte tant qu'elle porte ; à la limite le kart perd ~1,3 m/s²
+export const scrubAcc = (ay, A = G.aLat) => { const x = Math.min(1, Math.abs(ay) / A), x2 = x * x, x6 = x2 * x2 * x2; return G.scrub * A * (.09 * x2 + .035 * x6 * x6); };
 
 // ---------- Circuit ----------
 export function buildTrack(raw, reverse) {
@@ -121,6 +124,8 @@ export const lerpAt = (T, arr, i, f) => { const j = (i + (f < 0 ? T.N - 1 : 1)) 
 // ---------- Vitesse maximale possible le long d'une ligne ----------
 // Point matériel sur la ligne, avec les mêmes limites que le modèle complet : adhérence latérale (allégée sur une bosse,
 // augmentée dans un creux), poussée du moteur, traînée, perte en dérive, pente, frein sur l'essieu arrière seulement.
+// Le kart freine fort en ligne, moins en appui, et tient son appui maximal seulement avec des gaz : il faut finir de freiner droit,
+// tourner, et reprendre les gaz avant la corde.
 export function profile(T, off, grip = .97) {
   const N = T.N, X = new Float64Array(N), Y = new Float64Array(N), D = new Float64Array(N), k0 = new Float64Array(N), k = new Float64Array(N), v = new Float64Array(N);
   for (let i = 0; i < N; i++) { X[i] = T.x[i] + T.nx[i] * off[i]; Y[i] = T.y[i] + T.ny[i] * off[i]; }
@@ -133,7 +138,10 @@ export function profile(T, off, grip = .97) {
   for (let i = 0; i < N; i++) { k[i] = (k0[(i + N - 1) % N] + 2 * k0[i] + k0[(i + 1) % N]) / 4; v[i] = Math.min(25, Math.sqrt(A / Math.max(Math.abs(k[i]) - A * T.kv[i] / GRAV, 1e-6))); }
   for (let q = 0; q < 2 * N; q++) { // freinage, à rebours
     const i = (2 * N - 1 - q) % N, j = (i + 1) % N, u = v[j], Aj = A * load(j, u), ay = Math.min(Aj, u * u * Math.abs(k[j]));
-    const dec = G.aBrake * .93 * load(j, u) * Math.sqrt(Math.max(0, 1 - (ay / Aj) ** 2)) + dragAcc(u) + scrubAcc(ay, Aj) + engineBrakeAcc(u) * .8 + GRAV * T.sl[i];
+    // Le frein n'agit que sur l'essieu arrière, et en appui surtout sur sa roue extérieure : freiner redresse le kart. Plus on freine, moins on
+    // peut tourner ; pied levé le kart ne tient qu'une part de son appui maximal ; au-delà il faut déjà des gaz, donc arriver moins vite.
+    const x = ay / Aj, base = dragAcc(u) + scrubAcc(ay, Aj) + GRAV * T.sl[i], f = clamp((x - G.aCoast) / (1 - G.aCoast), 0, 1);
+    const dec = base + (f > 0 ? (1 - f) * engineBrakeAcc(u) * .8 - f * engineAcc(u) : Math.min(G.aBrake * .93 * load(j, u), (G.aCoast - x) * Aj / G.gg) + engineBrakeAcc(u) * .8);
     const m = Math.sqrt(Math.max(1, u * u + 2 * dec * D[i])); if (v[i] > m) v[i] = m;
   }
   for (let q = 0; q < 2 * N; q++) { // accélération
@@ -145,63 +153,109 @@ export function profile(T, off, grip = .97) {
 }
 
 // ---------- Dynamique du kart ----------
-// Modèle à deux essieux : dérive des pneus avant et arrière, transfert de charge au freinage et à l'accélération,
-// moteur, frein moteur et frein qui ne passent que par l'essieu arrière, pente et relief.
-// Le frein peut bloquer l'essieu arrière (au-delà de KART.brakeLock de pédale en ligne droite, plus tôt en appui) : le kart freine
-// alors moins fort et l'arrière ne guide plus. Freiner en appui prend sur l'adhérence latérale de l'arrière : le kart pivote, puis part
-// en tête-à-queue. Trop braquer fait dépasser leur pic aux pneus avant : le kart élargit et se freine.
-export const newKart = () => ({ x: 0, y: 0, psi: 0, u: 0, w: 0, r: 0, steer: 0, eng: 0, ax: 0, ay: 0, slide: 0, over: 0, wheel: 0, lift: 0, lock: 0, squeal: 0, vs: 0, rpm: 1500 });
+// Modèle à quatre roues. Chaque roue a sa charge (transfert au freinage et à l'accélération, transfert en virage, effet du braquage
+// qui déleste la roue arrière intérieure), son sol et son pneu. Le pneu donne sa force selon son glissement, en travers (dérive) et,
+// à l'arrière, en long : les deux se partagent la même adhérence. Il lui faut quelques dizaines de centimètres de roulage pour la donner.
+// L'essieu arrière est rigide et a sa propre vitesse de rotation : moteur, frein moteur et frein agissent sur lui. En virage ses deux roues
+// voudraient tourner à des vitesses différentes : tant que la roue intérieure porte du poids elle frotte et le kart refuse de tourner.
+// Trop de frein et l'essieu ralentit plus vite que le kart, jusqu'à se bloquer : il freine alors moins fort, ne guide plus, et il faut
+// relâcher nettement pour qu'il reparte. Freiner en appui prend sur l'adhérence latérale de l'arrière : le kart pivote, puis part en
+// tête-à-queue. Trop braquer fait dépasser leur pic aux pneus avant : le kart élargit et se freine.
+export const newKart = () => ({ x: 0, y: 0, psi: 0, u: 0, w: 0, r: 0, steer: 0, eng: 0, ax: 0, ay: 0, slide: 0, over: 0, wheel: 0, lift: 0, lock: 0, squeal: 0, vs: 0, rpm: 1500,
+  om: null, s0: 0, s1: 0, s2: 0, s3: 0, spin: 0 });   // om : vitesse de rotation de l'essieu arrière (rad/s) ; s0 à s3 : dérive établie de chaque pneu
 // Du volant à l'angle des roues, selon la vitesse. Autour du centre la direction reste douce et précise : la plage utile va jusqu'à
-// l'angle qui donne l'appui maximal. La fin de course braque au-delà de ce que les pneus avant peuvent tenir (0,22 rad de trop à fond) :
+// l'angle qui donne l'appui maximal. La fin de course braque au-delà de ce que les pneus avant peuvent tenir :
 // ils dépassent leur pic, le kart tire tout droit et se freine, comme quand on met trop de volant sur un vrai kart.
-const steerBase = V => Math.atan(G.wheelbase * 1.15 * G.aLat / Math.max(V * V, 1)), steerLin = V => Math.min(.5, steerBase(V) + .1);
-export const steerMax = V => Math.min(.5, steerBase(V) + .22);
+const steerBase = V => Math.atan(G.wheelbase * G.steerK * G.aLat / Math.max(V * V, 1)), steerLin = V => Math.min(.5, steerBase(V) + G.steerA);
+export const steerMax = V => Math.min(.5, steerBase(V) + G.steerB);
 export const wheelAngle = (s, V) => { const a = steerLin(V); return a * s + (steerMax(V) - a) * s * s * s; };
 // l'inverse : le volant qui donne un angle de roues voulu (pilote automatique)
 export const steerFor = (d, V) => { const a = steerLin(V), b = steerMax(V) - a; if (Math.abs(d) >= a + b) return Math.sign(d); let s = d / (a + b); for (let q = 0; q < 4; q++) s -= (a * s + b * s * s * s - d) / (a + 3 * b * s * s); return s; };
+// Un pneu : sx, sy = glissement en long et en travers, lim = adhérence × charge. Les deux glissements, rapportés à celui du pic,
+// se composent ; la force suit la courbe du pneu et s'oppose au glissement. Résultat dans tx_, ty_ (N) et tq_ (1 = au pic).
+let tx_ = 0, ty_ = 0, tq_ = 0;
+function tyre(sx, sy, lim, X, E, kx, ky, ex = 1) {
+  const a = sx * kx, b = sy * ky, q = Math.hypot(a, b); tq_ = q;
+  if (q < 1e-9) { tx_ = ty_ = 0; return; }
+  const x = X * q, f = lim * Math.sin(1.5 * Math.atan(x - E * (x - Math.atan(x)))) / q; tx_ = f * a * ex; ty_ = f * b;
+}
+const XF = 2.075, EF = .36, XR = 2.28, ER = .49, V0 = 1.5, EPS = 1e-3;
+const grassAt = out => clamp((out - .25) / .3, 0, 1);   // une roue garde l'adhérence de la piste jusqu'à 25 cm au-delà du bord (vibreur), puis c'est l'herbe
 export function stepKart(c, inp, dt, surf) {
-  const g = GRAV, m = G.mass, L = G.wheelbase, V = Math.hypot(c.u, c.w);
+  const g = GRAV, m = G.mass, L = G.wheelbase, rw = G.rWheel, hF = G.trackF / 2, hR = G.track / 2, V = Math.hypot(c.u, c.w);
+  if (c.om == null) c.om = c.u / rw;
   c.steer += clamp(inp.steer - c.steer, -8 * dt, 8 * dt);
   // La démultiplication suit la vitesse, mais avec du retard quand on ralentit : pendant un freinage, volant tenu, les roues gardent
   // presque leur angle, comme avec un vrai volant, et le virage se desserre de lui-même à mesure que le kart ralentit.
   c.vs = V >= c.vs ? V : c.vs + (V - c.vs) * Math.min(1, dt / G.steerLag);
-  const d = wheelAngle(c.steer, c.vs), cd = Math.cos(d), sd = Math.sin(d); c.wheel = d;
+  const d = wheelAngle(c.steer, c.vs); c.wheel = d;
   const brk = inp.brk, thr = brk > .05 ? 0 : inp.thr; // sécurité gaz/frein du SR4 : freiner coupe les gaz
   c.eng += (thr - c.eng) * Math.min(1, dt / (thr > c.eng ? G.lag : G.lag * .6)); // le moteur met un instant à répondre
   // pente (le poids tire le kart vers le bas) et relief (on s'allège sur une bosse, on s'écrase dans un creux)
   const C = Math.cos(c.psi), S = Math.sin(c.psi), hx = surf.tx * C + surf.ty * S, hy = -surf.tx * S + surf.ty * C;
   const gl = -g * surf.slope * hx, gt = -g * surf.slope * hy, nf = clamp(1 + V * V * surf.kv * hx * hx / g, .45, 1.6);
-  const mu = surf.grip, tr = clamp(c.ax, -9, 4) * G.h / L, Fzf0 = m * g * G.b / L, Fzr0 = m * g * G.a / L;
-  const Fzf = Math.max(0, Fzf0 - m * tr) * nf, Fzr = Math.max(0, Fzr0 + m * tr) * nf;
-  // avant : un pneu plus chargé adhère un peu moins bien en proportion
-  const vyf = c.w + G.a * c.r, vxw = c.u * cd + vyf * sd, vyw = -c.u * sd + vyf * cd, af = Math.atan2(vyw, Math.abs(vxw) + 1.5);
-  const Ff = -mu * G.muF * (1 - G.ls * (Fzf / Fzf0 - 1)) * Fzf * tyreF(af);
-  // arrière
-  const vyr = c.w - G.b * c.r, ar = Math.atan2(vyr, Math.abs(c.u) + 1.5), lim = Math.max(1, mu * G.muR * (1 - G.ls * (Fzr / Fzr0 - 1)) * Fzr), dir = Math.tanh(c.u * 4);
-  const want = c.eng * engineAcc(c.u) * m - (brk * G.brakeForce + (1 - c.eng) * engineBrakeAcc(c.u) * m) * dir;
-  // Le frein demande plus que ce que les pneus arrière peuvent donner : l'essieu se bloque (en moins d'un dixième de seconde)
-  // et ne se débloque qu'en relâchant nettement, car un pneu qui glisse accroche moins qu'un pneu qui roule.
-  const kr = Math.abs(want) / lim;
-  c.lock = clamp(c.lock + (brk > .05 && kr > (c.lock > .5 ? G.muSlide : 1) ? 16 : -9) * dt, 0, 1);
-  // pneus qui roulent : freiner ou accélérer prend sur l'adhérence latérale (cercle d'adhérence)
-  const k1 = Math.min(1, kr), FxRoll = clamp(want, -lim, lim), FyRoll = -lim * tyreR(ar) * Math.sqrt(1 - .76 * k1 * k1);
-  // pneus bloqués : ils ne guident plus rien, la force s'oppose simplement au glissement
-  const vs = Math.hypot(c.u, vyr) + .3, FxLock = -lim * G.muSlide * c.u / vs, FyLock = -lim * G.muSlide * vyr / vs, s = c.lock;
-  const Fx = FxRoll + (FxLock - FxRoll) * s, Fyr = FyRoll + (FyLock - FyRoll) * s;
-  // essieu rigide : les deux roues tournent à la même vitesse, la roue intérieure frotte tant qu'elle porte du poids
-  const Fin = Math.max(0, Fzr / 2 - G.rollR * m * Math.abs(c.ay) * G.h / G.track - G.jack * Math.abs(d));
-  const Mx = -G.track * Fin * clamp(G.axle * c.r * G.track / (2 * Math.max(Math.abs(c.u), 1.5)), -1, 1) * mu * G.muR * (1 - s);
-  c.lift = Fzr > 1 ? 1 - Fin / (Fzr / 2) : 1;
-  const dr = (G.cda * V / m + surf.drag / (V + .5) + (surf.mud || 0)), rollx = G.roll * Math.tanh(c.u * 3);
-  const ax = (Fx - Ff * sd) / m - dr * c.u - rollx, ay = (Ff * cd + Fyr) / m - dr * c.w;
-  c.u += (ax + gl + c.r * c.w) * dt; c.w += (ay + gt - c.r * c.u) * dt; c.r += (G.a * Ff * cd - G.b * Fyr + Mx) / G.iz * dt;
-  if (V < .25 && thr < .05 && Math.abs(gl) < .3) { c.u *= .9; c.w *= .9; c.r *= .9; }
+  // --- charge de chaque roue : avant gauche (0), avant droite (1), arrière gauche (2), arrière droite (3) ---
+  const tr = clamp(c.ax, -9, 4) * G.h / L, w0f = m * g * G.b / L / 2, w0r = m * g * G.a / L / 2;
+  const FzF = Math.max(0, 2 * w0f - m * tr) * nf, FzR = Math.max(0, 2 * w0r + m * tr) * nf;
+  // En virage le poids passe sur les roues extérieures, surtout à l'arrière. Braquer appuie la roue avant intérieure au sol et soulève
+  // d'autant la roue arrière intérieure (chasse des fusées, châssis qui se tord). Une roue ne peut pas porter moins que rien : ce qu'un
+  // essieu ne peut plus reprendre passe sur l'autre.
+  const roll = m * clamp(c.ay, -14, 14) * G.h * nf, jk = G.jack * d;
+  let TR = (1 - G.rollF) * roll / (2 * hR) + jk, TF = G.rollF * roll / (2 * hF) - jk * hR / hF;
+  const eR = TR - clamp(TR, -FzR / 2, FzR / 2); TR -= eR; TF += eR * hR / hF;
+  const eF = TF - clamp(TF, -FzF / 2, FzF / 2); TF -= eF; TR = clamp(TR + eF * hF / hR, -FzR / 2, FzR / 2);
+  const z0 = FzF / 2 - TF, z1 = FzF / 2 + TF, z2 = FzR / 2 - TR, z3 = FzR / 2 + TR;
+  // --- sol sous chaque roue ---
+  let g0 = 0, g1 = 0, g2 = 0, g3 = 0, each = surf.wl !== undefined;
+  if (each) { const n = surf.n, o = y => Math.max(y - surf.wl, -surf.wr - y), fa = -G.a * hy, fb = G.b * hy;
+    g0 = grassAt(o(n + fa + hF * hx)); g1 = grassAt(o(n + fa - hF * hx)); g2 = grassAt(o(n + fb + hR * hx)); g3 = grassAt(o(n + fb - hR * hx)); }
+  const mu = i => each ? 1 - .46 * i : surf.grip, ls = G.ls, lsf = (z, w0) => clamp(1 - ls * (z / w0 - 1), .7, 1.2);   // un pneu plus chargé adhère un peu moins bien en proportion
+  const l0 = mu(g0) * G.muF * lsf(z0, w0f) * z0, l1 = mu(g1) * G.muF * lsf(z1, w0f) * z1, l2 = mu(g2) * G.muR * lsf(z2, w0r) * z2, l3 = mu(g3) * G.muR * lsf(z3, w0r) * z3;
+  let Fx = 0, Fy = 0, Mz = 0;
+  // --- pneus avant : ils roulent librement, chacun braqué selon son rayon de virage (épure de direction) ---
+  const kyF = 1 / Math.tan(G.pkF), kyR = 1 / Math.tan(G.pkR), tn = Math.tan(d), vyf = c.w + G.a * c.r, rel = (v, len) => 1 - Math.exp(-dt * Math.max(Math.abs(v), 3) / len);
+  let qF = 0;
+  for (let i = 0; i < 2; i++) {
+    const sg = i ? -1 : 1, di = Math.atan(L * tn / (L - sg * hF * tn)), cd = Math.cos(di), sd = Math.sin(di), vxb = c.u - sg * c.r * hF;
+    const vxw = vxb * cd + vyf * sd, raw = -(-vxb * sd + vyf * cd) / Math.max(Math.abs(vxw), V0);
+    let s = i ? c.s1 : c.s0; s += (raw - s) * rel(vxw, G.relF); if (i) c.s1 = s; else c.s0 = s;
+    const lim = i ? l1 : l0; tyre(0, s + G.relK * (raw - s), lim, XF, EF, 0, kyF);
+    Fx -= ty_ * sd; Fy += ty_ * cd; Mz += ty_ * (G.a * cd + sg * hF * sd); qF += tq_ * lim;
+  }
+  qF /= l0 + l1 + 1;
+  // --- essieu arrière : une seule vitesse de rotation pour les deux roues ---
+  const vyr = c.w - G.b * c.r, vxL = c.u - c.r * hR, vxR = c.u + c.r * hR, vL = Math.max(Math.abs(vxL), V0), vR = Math.max(Math.abs(vxR), V0);
+  const rawL = -vyr / vL, rawR = -vyr / vR; c.s2 += (rawL - c.s2) * rel(vxL, G.relR); c.s3 += (rawR - c.s3) * rel(vxR, G.relR);
+  const syL = c.s2 + G.relK * (rawL - c.s2), syR = c.s3 + G.relK * (rawR - c.s3);
+  // couple sur l'essieu : moteur (l'embrayage centrifuge patine sous ~33 km/h), frein moteur, frein
+  const vw = c.om * rw, Td = (c.eng * engineAcc(vw) - (1 - c.eng) * engineBrakeAcc(vw) * Math.tanh(vw * 4)) * m * rw, Tb = brk * G.brakeForce * rw;
+  // Les pneus répondent bien plus vite que le pas de calcul : on résout la vitesse de l'essieu en tenant compte de leur raideur
+  let sL = (vw - vxL) / vL, sR = (vw - vxR) / vR;
+  tyre(sL, syL, l2, XR, ER, kyR, kyR, G.muX); const fL = tx_; tyre(sL + EPS, syL, l2, XR, ER, kyR, kyR, G.muX); const kL = (tx_ - fL) / EPS * rw / vL;
+  tyre(sR, syR, l3, XR, ER, kyR, kyR, G.muX); const fR = tx_; tyre(sR + EPS, syR, l3, XR, ER, kyR, kyR, G.muX); const kR = (tx_ - fR) / EPS * rw / vR;
+  const I = G.axleI + dt * rw * Math.max(0, kL + kR), db = dt * Tb / I;
+  let om = c.om + dt * (Td - rw * (fL + fR)) / I; om = Math.abs(om) <= db ? 0 : om - Math.sign(om) * db; c.om = om;
+  sL = (om * rw - vxL) / vL; sR = (om * rw - vxR) / vR;
+  tyre(sL, syL, l2, XR, ER, kyR, kyR, G.muX); const FxL = tx_, FyL = ty_, qL = tq_; tyre(sR, syR, l3, XR, ER, kyR, kyR, G.muX); const FxR = tx_, FyR = ty_, qR = (qL * l2 + tq_ * l3) / (l2 + l3 + 1);
+  Fx += FxL + FxR; Fy += FyL + FyR; Mz += -G.b * (FyL + FyR) + hR * (FxR - FxL);
+  // --- herbe : elle freine chaque roue qui y roule, ce qui tire le kart de ce côté ---
+  if (each ? g0 + g1 + g2 + g3 > 0 : surf.drag > 0) {
+    const q = m / 4, dg = i => each ? 2.6 * i : surf.drag, f = (px, py, k) => { if (!k) return; const vx = c.u - c.r * py, vy = c.w + c.r * px, e = -q * k / (Math.hypot(vx, vy) + .5); Fx += e * vx; Fy += e * vy; Mz += px * e * vy - py * e * vx; };
+    f(G.a, hF, dg(g0)); f(G.a, -hF, dg(g1)); f(-G.b, hR, dg(g2)); f(-G.b, -hR, dg(g3));
+  }
+  c.lift = FzR > 1 ? 1 - 2 * Math.min(z2, z3) / FzR : 1;
+  const dr = G.cda * V / m + (surf.mud || 0), rollx = G.roll * Math.tanh(c.u * 3);
+  const ax = Fx / m - dr * c.u - rollx, ay = Fy / m - dr * c.w;
+  c.u += (ax + gl + c.r * c.w) * dt; c.w += (ay + gt - c.r * c.u) * dt; c.r += Mz / G.iz * dt;
+  if (V < .25 && thr < .05 && Math.abs(gl) < .3) { c.u *= .9; c.w *= .9; c.r *= .9; c.om *= .9; }
   c.psi += c.r * dt;
   c.x += (c.u * C - c.w * S) * dt; c.y += (c.u * S + c.w * C) * dt;
   const f = Math.min(1, dt * 14); c.ax += (ax - c.ax) * f; c.ay += (ay - c.ay) * f;
-  c.slide = Math.max(0, Math.abs(ar) / PEAK - 1) + s * .8; c.over = Math.max(0, Math.abs(af) / PEAK - 1);
-  c.squeal = Math.max(s, clamp((Math.max(Math.abs(af), Math.abs(ar)) / PEAK - .7) / .9, 0, 1));   // les pneus se font entendre dès l'approche de la limite
-  c.rpm = Math.max(rpmAt(c.u * (1 - c.lock)), G.idle + (G.stall - G.idle) * c.eng);   // roues bloquées : l'embrayage décolle, le moteur retombe au ralenti
+  // essieu bloqué (ou presque) : il tourne bien moins vite que le kart n'avance ; spin : il tourne plus vite (patinage)
+  const sl = Math.abs(c.u) > 1 ? (om * rw - c.u) / Math.abs(c.u) : 0; c.lock = c.u > 1 ? clamp((-sl - .45) / .35, 0, 1) : 0; c.spin = clamp((sl - .2) / .5, 0, 1);
+  c.slide = Math.min(2.5, Math.max(0, qR - 1)); c.over = Math.max(0, qF - 1);
+  c.squeal = Math.max(c.lock, clamp((Math.max(qF, qR) - .7) / .9, 0, 1));   // les pneus se font entendre dès l'approche de la limite
+  c.rpm = Math.max(rpmAt(om * rw), G.idle + (G.stall - G.idle) * c.eng);    // essieu bloqué : l'embrayage décolle, le moteur retombe au ralenti
 }
 // Pneus en bord de piste : on glisse le long, en perdant de la vitesse
 export function collide(T, c, loc) {
@@ -225,7 +279,7 @@ export function surfaceAt(T, loc) {
   const g = clamp((out + .1) / .8, 0, 1); // 0 = piste, 1 = les quatre roues dans l'herbe
   // pelouse ouverte, sans barrière : loin de la piste le sol est mou et le kart s'y enlise (on ne coupe pas à travers), T.soft dit à partir d'où
   const so = T.soft ? T.soft[loc.n > 0 ? 0 : 1][loc.i] : 0, mud = so ? 1.5 * clamp((out - so) / 1.5, 0, 1) : 0;
-  return { grip: 1 - .46 * g, drag: 2.6 * g, mud, out, slope: lerpAt(T, T.sl, loc.i, loc.f), kv: T.kv[loc.i], tx: T.tx[loc.i], ty: T.ty[loc.i] };
+  return { grip: 1 - .46 * g, drag: 2.6 * g, mud, out, n: loc.n, wl: l, wr: r, slope: lerpAt(T, T.sl, loc.i, loc.f), kv: T.kv[loc.i], tx: T.tx[loc.i], ty: T.ty[loc.i] };
 }
 export const FLAT = { grip: 1, drag: 0, out: -1, slope: 0, kv: 0, tx: 1, ty: 0 };
 // Pilote automatique : suit la ligne idéale (démo et tour de référence)
@@ -235,7 +289,7 @@ export function autopilot(T, line, c, loc) {
   const dir = c.psi + Math.atan2(c.w, Math.max(c.u, 1)); let e = Math.atan2(dy, dx) - dir; e = Math.atan2(Math.sin(e), Math.cos(e));
   const kap = 2 * Math.sin(e) / dist, ayw = clamp(kap * V * V, -G.aLat, G.aLat);
   const d = Math.atan(G.wheelbase * kap) + AP.us * ayw / G.aLat - AP.damp * (c.r - V * kap), steer = steerFor(d, Math.max(V, c.vs || 0));
-  const vt = at(AP.look * V + .3)[2], dv = vt - V, room = Math.sqrt(Math.max(0, 1 - (c.ay / (G.aLat * 1.05)) ** 2));
-  return { steer, thr: clamp(.55 + dv * 3, 0, 1), brk: dv < -.25 ? Math.min(clamp((-dv - .15) * 1.6, 0, 1), .2 + .8 * room) * G.brakeRef / G.brakeForce : 0 };   // il freine juste sous le blocage
+  const vt = at(AP.look * V + .3)[2], dv = vt - V, room = clamp((G.aCoast * G.aLat - Math.abs(c.ay)) / (G.gg * G.aBrake), AP.min, 1);   // en appui il reste peu de frein
+  return { steer, thr: clamp(AP.thr + dv * 3, 0, 1), brk: dv < -.25 ? Math.min(clamp((-dv - .15) * 1.6, 0, 1), room) * G.brakeRef / G.brakeForce : 0 };   // il freine juste sous le blocage
 }
-export const AP = { us: .07, damp: .15, look: .16 };
+export const AP = { us: .15, damp: .1, look: .16, thr: .85, min: .08 };

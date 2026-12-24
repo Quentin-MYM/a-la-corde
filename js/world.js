@@ -617,7 +617,7 @@ export function buildKart(ghost) {
     g.position.set(c.x, z, -c.y); g.rotation.set(0, c.psi, pitch, 'YZX');
     body.rotation.set(-rollS, 0, clamp(ax, -6, 3) * .003); body.position.y = Math.abs(rollS) * .5 + shake;
     torso.rotation.set(lean * .4, 0, -.1 - nod * .5); head.rotation.set(lean * .9, clamp(c.wheel * 1.2, -.5, .5), .1 - nod);
-    fr.forEach(f => { f.rotation.y = c.wheel; f.rotation.x = -c.wheel * .25; f.spin.rotation.z -= (c.u || 0) * dt / .128; }); const sp = c.lock ? 0 : (c.u || 0) * dt / .14; re.forEach(f => f.spin.rotation.z -= sp);
+    fr.forEach(f => { f.rotation.y = c.wheel; f.rotation.x = -c.wheel * .25; f.spin.rotation.z -= (c.u || 0) * dt / .128; }); const sp = (c.om != null ? c.om : c.lock ? 0 : (c.u || 0) / .14) * dt; re.forEach(f => f.spin.rotation.z -= sp);   // l'essieu arrière tourne à sa propre vitesse : il se bloque au freinage, il patine à l'accélération
     const a = clamp(c.wheel * 3.2, -1.6, 1.6); sw.rotation.z = -a; body.updateMatrixWorld();   // vu du pilote : braquer à gauche fait tourner le volant vers la gauche
     for (const o of arms) { // les mains suivent le volant, le coude plie vers l'extérieur et le bas
       A.set(-o.s * .2, -.035, -.05); sw.localToWorld(A); body.worldToLocal(A); D.copy(A).sub(o.sh); const d = D.length(), h = Math.sqrt(Math.max(.0004, .078 - d * d / 4));   // le poignet, juste derrière le gant
