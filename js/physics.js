@@ -38,6 +38,17 @@ export const KART = {
   rumble: .3, pitch: .4                  // vibreur : part de la charge qui oscille sous une roue, pas des stries (m)
 };
 const G = KART, clamp = (x, a, b) => x < a ? a : x > b ? b : x, GRAV = 9.81;
+// Poids du pilote équipé (kg). Le kart seul pèse 148 kg ; le pilote, assis plus haut que le châssis, remonte le centre de gravité.
+// Un pilote lourd accélère moins, charge davantage ses pneus (un peu moins d'appui), et son essieu arrière bloque plus tard à la pédale.
+// Les valeurs équivalentes (appui, freinage, blocage) ont été mesurées sur le modèle complet de 50 à 125 kg ; à 80 kg on retrouve KART tel qu'écrit.
+export const DRIVER = { kg: 80, min: 45, max: 130 };
+export function setDriver(kg) {
+  kg = clamp(Math.round(+kg || 80), DRIVER.min, DRIVER.max); const d = kg - 80; DRIVER.kg = kg;
+  G.mass = 148 + kg; G.h = (25.24 + .34 * kg) / G.mass; G.iz = 45 + .2625 * kg;
+  G.aLat = 10.8 * (1 - .00075 * d); G.aBrake = 5 - .0029 * d;
+  G.brakeLock = clamp(.77 + .0029 * d, .6, .93); G.brakeRef = 1150 * G.brakeLock / .77;
+  return kg;
+}
 export const rpmAt = v => Math.abs(v) / G.rWheel * G.ratio * 9.549;
 // Poussée à pleins gaz (m/s²). Sous ~33 km/h l'embrayage centrifuge patine : le moteur reste vers 2150 tr/min.
 // Au-delà de 3700 tr/min le régulateur referme les gaz : la vitesse plafonne vers 60 km/h.

@@ -27,6 +27,8 @@
     <div id="joy"><span class="ar">‹</span><span id="knob"></span><span class="ar">›</span></div>
     <div id="pl" class="ped"><span>Frein</span></div>
     <div id="pedals"><div id="pb" class="ped"><span>Frein</span></div><div id="pg" class="ped"><span>Gaz</span></div></div>
+    <span id="pos" hidden></span><div id="cd" hidden></div>
+    <div id="cue" hidden><b id="cueR"></b><span id="cueT"></span></div>
     <div id="toast" role="status"></div>
     <button id="lap"><span class="r"><b id="lcTime"></b><em id="lcM"></em><span id="lcD"></span></span><span id="lcTip"></span><u>Voir le coach</u></button>
   </div>
@@ -66,21 +68,45 @@
     <p id="mInfo"></p>
     <div class="seg" role="group" aria-label="Piste"><button data-k="track" data-v="0">Lohéac</button><button data-k="track" data-v="1">Roazhon</button></div>
     <h2 id="mPlace">Lohéac, Les Clos d'Ahaut</h2>
-    <div class="seg"><button data-k="mode" data-v="learn">Ligne complète</button><button data-k="mode" data-v="brake">Freinages seuls</button><button data-k="mode" data-v="race">Sans aide</button></div>
-    <div class="row"><button id="go" class="main">Rouler</button><button id="coachB" class="alt">Coach</button><button id="demo" class="alt">Démo</button></div>
+    <div class="seg"><button data-k="mode" data-v="learn">Ligne complète</button><button data-k="mode" data-v="brake">Freinages seuls</button><button data-k="mode" data-v="marks">Repères</button><button data-k="mode" data-v="race">Sans aide</button></div>
+    <button id="marksB" hidden><span>Tes repères, virage par virage : <span id="marksN"></span></span><b>Voir ›</b></button>
+    <div class="row"><button id="go" class="main">Rouler</button><button id="mpB" class="alt">En ligne</button><button id="coachB" class="alt">Coach</button><button id="demo" class="alt">Démo</button></div>
     <button id="boardB"><span id="mBest"></span><b>Classement ›</b></button>
     <div class="row sm"><button id="irlB" class="alt">Mode IRL</button><button id="setB" class="alt">Réglages</button><button id="howB" class="alt">Aide</button><button id="fsB" class="alt">Plein écran</button></div>
+  </section>
+
+  <section id="mp" class="panel mid scroll" hidden>
+    <header><div><h1 id="mpTitle">Course en ligne</h1><p id="mpSub"></p></div><button id="mpQuit" class="main">Fermer</button></header>
+    <div id="mpHome">
+      <p>Chacun sur son téléphone, tous sur la même piste, en direct. Les autres apparaissent comme des fantômes : on se voit, on se traverse, aucun contact. Départ arrêté, et le plus rapide au bout des tours gagne.</p>
+      <div class="row"><button id="mpNew" class="main">Créer un salon</button></div>
+      <div class="row"><input id="mpCode" maxlength="4" placeholder="Code à 4 lettres" aria-label="Code du salon" autocapitalize="characters" autocorrect="off" autocomplete="off" spellcheck="false" enterkeyhint="go"><button id="mpIn" class="alt">Rejoindre</button></div>
+    </div>
+    <div id="mpRoom" hidden>
+      <ol id="mpList"></ol>
+      <dl id="mpHostBox"><dt>Piste</dt><dd class="seg" id="mpTrack"></dd><dt>Tours</dt><dd class="seg" id="mpLaps"></dd></dl>
+      <p id="mpWait"></p>
+      <div class="row"><button id="mpGo" class="main">Départ</button><button id="mpShare" class="alt">Inviter</button></div>
+    </div>
+    <p id="mpMsg" role="status"></p>
+  </section>
+
+  <section id="marksP" class="panel mid scroll" hidden>
+    <header><div><h1 id="mkTitle">Repères</h1><p id="mkSub"></p></div><button id="mkClose" class="main">Fermer</button></header>
+    <ol id="mkList"></ol>
+    <div class="row sm"><button id="mkReset" class="alt">Remettre toutes les aides</button></div>
   </section>
 
   <section id="pause" class="panel mid scroll" hidden>
     <div class="row top"><button id="resume" class="main">Reprendre</button><button id="toDb" class="alt">Coach</button><button id="again" class="alt">Recommencer</button><button id="quit" class="alt">Menu</button><button id="setClose" class="main">Fermer</button></div>
     <dl>
-      <dt>Ligne</dt><dd class="seg"><button data-k="mode" data-v="learn">Complète</button><button data-k="mode" data-v="brake">Freinages</button><button data-k="mode" data-v="race">Sans</button></dd>
+      <dt>Ligne</dt><dd class="seg"><button data-k="mode" data-v="learn">Complète</button><button data-k="mode" data-v="brake">Freinages</button><button data-k="mode" data-v="marks">Repères</button><button data-k="mode" data-v="race">Sans</button></dd>
       <dt>Vue</dt><dd class="seg"><button data-k="view" data-v="chase">Suivi</button><button data-k="view" data-v="helmet">Casque</button><button data-k="view" data-v="top">Dessus</button></dd>
       <dt>Fantôme</dt><dd class="seg"><button data-k="ghost" data-v="ideal">Idéal</button><button data-k="ghost" data-v="best">Mon record</button><button data-k="ghost" data-v="track">Record piste</button><button data-k="ghost" data-v="none">Aucun</button></dd>
       <dt>Direction</dt><dd class="seg"><button data-k="sens" data-v="0">Douce</button><button data-k="sens" data-v="1">Normale</button><button data-k="sens" data-v="2">Vive</button></dd>
       <dt>Volant</dt><dd class="seg"><button data-k="tilt" data-v="0">Au pouce</button><button data-k="tilt" data-v="1">En inclinant le téléphone</button></dd>
       <dt>Gaz</dt><dd class="seg"><button data-k="auto" data-v="0">À la pédale</button><button data-k="auto" data-v="1">Automatique</button></dd>
+      <dt>Poids</dt><dd class="seg kg"><button id="kgM" aria-label="Moins lourd">−</button><b id="kgV">80 kg</b><button id="kgP" aria-label="Plus lourd">+</button></dd>
       <dt>Son</dt><dd class="seg"><button data-k="sound" data-v="1">Oui</button><button data-k="sound" data-v="0">Non</button></dd>
       <dt class="fs">Écran</dt><dd class="seg fs"><button id="fsB2">Plein écran</button></dd>
     </dl>
@@ -136,10 +162,13 @@
     <h1>Suivre la ligne</h1>
     <ul class="how"><li><i style="background:#21db52"></i><span><b>Vert</b> : accélère à fond.</span></li><li><i style="background:#ff940a"></i><span><b>Orange</b> : lève le pied, sans freiner.</span></li><li><i style="background:#ff211a"></i><span><b>Rouge</b> : freine.</span></li><li><i class="cone" style="--c:#1f6fe0"></i><span><b>Cône bleu</b> : commence à tourner ici.</span></li><li><i class="cone" style="--c:#ffd21a"></i><span><b>Cône jaune</b> : la corde, frôle ce point.</span></li></ul>
     <p>Les couleurs tiennent compte de ta vitesse réelle : si tu arrives trop vite, le rouge vient plus tôt.</p>
+    <p><b>Mode Repères</b> : plus de ligne, comme sur le vrai circuit. Chaque virage a quatre repères accrochés à ce que tu vois au bord de la piste (un vibreur, des pneus, le pont) : où freiner, où braquer, la corde, la sortie. Au début, des cônes les montrent (rouge : freine, orange : lève le pied, bleu : braque, jaune : corde, vert : sortie) et un rappel s'écrit avant le virage. Deux passages réussis de suite et les cônes de ce virage s'effacent, puis le rappel écrit ; deux ratés et l'aide revient. La fiche des repères est dans le menu.</p>
     <p>Pouce gauche n'importe où à gauche pour tourner. Pouce droit sur Gaz ou Frein : plus tu appuies haut, plus c'est fort. Comme sur le vrai SR4, le frein coupe les gaz.</p>
     <p>Le kart réagit comme un vrai. Le frein n'agit que sur les roues arrière : tout en haut de la pédale (zone hachurée), elles se bloquent, le kart freine moins bien et part en travers. Freiner en appui le fait pivoter un peu ; roues bloquées en virage, c'est le tête-à-queue. Trop braquer fait glisser l'avant : le kart tire tout droit et perd de la vitesse.</p>
     <p>Les pneus, ce sont les quatre barres à côté de la vitesse. Bleu : froids, ils accrochent moins pendant le premier tour. Vert : en température. Orange puis rouge : tu glisses trop, ils surchauffent et accrochent moins. Écoute-les : ils frottent juste avant de décrocher. La piste accroche mieux sur la trajectoire, là où la gomme est déposée ; les vibreurs se prennent avec deux roues, ils secouent et accrochent un peu moins.</p>
     <p>Le fantôme bleu se choisit dans les réglages : le tour idéal, ton record, ou le record de la piste, c'est-à-dire le tour du joueur le plus rapide (hors invité), rejoué avec sa trajectoire. Le temps qu'il représente est en bleu en haut à droite.</p>
+    <p><b>Course en ligne</b> (bouton En ligne) : l'un crée un salon et donne son code de 4 lettres aux autres, ou leur envoie le lien. L'hôte choisit la piste et le nombre de tours puis donne le départ. Chacun roule sur son téléphone ; les autres karts sont des fantômes, on se traverse. Le chrono de course ne s'arrête pas, même en pause. Les tours comptent pour tes records comme d'habitude.</p>
+    <p>Dans les réglages, donne ton poids avec l'équipement : un pilote lourd accélère moins fort et freine plus long. Ton tour idéal et tes repères sont calculés pour toi.</p>
     <p>Dans les réglages : tourner en inclinant le téléphone comme un volant (frein sous le pouce gauche, gaz sous le droit), et le gaz automatique, où il ne reste qu'à freiner.</p>
     <p>Mode IRL : sur le vrai circuit, le téléphone en poche enregistre ta position et tes mouvements, puis le coach compare tes tours, section par section. Position du circuit : © les contributeurs d'OpenStreetMap.</p>
     <p>Le chrono est découpé en sections. À la fin de chacune, son temps s'affiche : violet si c'est le record de tous les joueurs, vert si c'est ton record.</p>

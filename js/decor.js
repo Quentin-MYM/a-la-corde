@@ -22,6 +22,7 @@ export const DECOR = {
     lineW: .11, dark: .6,
     indoor: { pad: 2.6, west: 15, eave: 6.2, ridge: 8.8, bay: 6, grid: [3, 20] },
     cones: [[45, 'R', .2], [89, 'L', .25], [154, 'R', .25], [197, 'L', .2], [248, 'R', .25], [299, 'L', .2]],
+    marks: [[358, 'R', 'portique rouge des stands', 'ms'], [340, 'R', 'karts rangés', 'mp']],   // repères de pilotage en plus de ceux tirés du décor : [mètre, côté, nom, genre]
     props: [
       // stands, à l'ouest du couloir de départ : karts rangés en épi, portique des temps en échafaudage rouge avec son écran, comptoir
       ...Array.from({ length: 14 }, (_, k) => ['box', 340 + (k % 7) * 2.3, 'R', 3.2 + (k / 7 | 0) * 3.4, { w: 1.8, d: 1.25, h: .5, rot: .35, col: [0xe9e8e2, 0x23252b, 0xb5231d][k % 3], top: 0x2b2d31, sh: 0 }]),

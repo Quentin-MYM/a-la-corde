@@ -426,7 +426,9 @@ export function buildWorld(T, line, corners, D = {}) {
   if (D.cones?.length) cones(D.cones.map(([i0, side, off, c = 0xe8641b]) => { const [x, y, i] = sideXY(i0, side, off); return [x, y, surfZ(x, y, T.z[i]) + .01, c]; }), lam(0xffffff));
   // repères pédagogiques : cône jaune au point de corde, bleu au point de braquage
   const mk = []; for (const c of corners) { const s = c.dir > 0 ? 1 : -1, I = s > 0 ? T.wl : T.wr, O = s > 0 ? T.wr : T.wl; for (const [i0, n, col] of [[c.a, s * (I[c.a] + .3), 0xffd21a], [c.turn, -s * (O[c.turn] + .35), 0x1f6fe0]]) { const i = (i0 + N) % N; mk.push([T.x[i] + T.nx[i] * n, T.y[i] + T.ny[i] * n, T.z[i] + .03, col]); } }
-  const marks = cones(mk, lam(0xffffff));
+  const marks = cones(mk.concat(mk, mk), lam(0xffffff)); marks.count = mk.length;   // place pour six repères par virage (mode « Repères » : freinage, pied levé et sortie en plus)
+  // le jeu choisit les repères à montrer : [x, y, z, couleur, taille]
+  marks.put = list => { const n = Math.min(list.length, mk.length * 3); for (let i = 0; i < n; i++) { const [x, y, z, c, k = 1] = list[i]; marks.setMatrixAt(i, m4.makeScale(k, k, k).setPosition(x, z, -y)); marks.setColorAt(i, cc.set(c)); } marks.count = n; marks.instanceMatrix.needsUpdate = true; if (marks.instanceColor) marks.instanceColor.needsUpdate = true; };
   // emplacements des panneaux publicitaires : au bout des trois plus longues lignes droites, face au pilote qui arrive
   const kap = i => { const j = (i + 1) % N; return (T.tx[i] * T.ty[j] - T.ty[i] * T.tx[j]) / T.ds; }, runs = [];
   { let s0 = -1; for (let q = 0; q < 2 * N; q++) { const i = q % N, st = Math.abs(kap(i)) < .03; if (st && s0 < 0) s0 = q; if (!st && s0 >= 0) { if (s0 < N && q - s0 > 18 / T.ds) runs.push({ e: i, len: (q - s0) * T.ds }); s0 = -1; } } }
@@ -626,6 +628,25 @@ export function buildKart(ghost) {
   };
   g.cockpit = on => { head.visible = !on; torso.visible = !on; seat.visible = !on; };
   g.rear = k => A.set(0, 0, 0).applyMatrix4(re[k < 0 ? 0 : 1].matrixWorld).clone();
+  return g;
+}
+
+// Un adversaire de la course en ligne : le kart et son pilote fondus en un seul objet translucide (un appel de dessin par kart au lieu d'une cinquantaine),
+// de la couleur du personnage, avec son prénom au-dessus. La forme est calculée une fois et partagée par tous les adversaires.
+let rivalG = null;
+export function buildRival(color, name, alpha = .55) {
+  if (!rivalG) { const k = buildKart(0xffffff), parts = []; let n = 0; k.pose({ x: 0, y: 0, psi: 0, wheel: 0, u: 0 }, 0, 0, 0); k.updateMatrixWorld(true);
+    k.traverse(o => { if (!o.isMesh || o.isInstancedMesh || !o.geometry?.attributes.position) return; const g = (o.geometry.index ? o.geometry.toNonIndexed() : o.geometry.clone()).applyMatrix4(o.matrixWorld); if (!g.attributes.normal) g.computeVertexNormals(); parts.push(g); n += g.attributes.position.count; });
+    const P = new Float32Array(n * 3), Q = new Float32Array(n * 3); let o = 0; for (const g of parts) { P.set(g.attributes.position.array, o); Q.set(g.attributes.normal.array, o); o += g.attributes.position.count * 3; g.dispose(); }
+    rivalG = new THREE.BufferGeometry(); rivalG.setAttribute('position', new THREE.BufferAttribute(P, 3)); rivalG.setAttribute('normal', new THREE.BufferAttribute(Q, 3)); rivalG.computeBoundingSphere();
+    k.traverse(m => { m.geometry?.dispose(); m.material?.dispose?.(); }); }
+  const g = new THREE.Group(), mat = new THREE.MeshLambertMaterial({ color, transparent: true, opacity: alpha, depthWrite: false }), body = new THREE.Mesh(rivalG, mat); g.add(body);
+  g.pose = (px, py, z, psi) => { g.position.set(px, z, -py); g.rotation.set(0, psi, 0); };
+  if (!name) { g.fade = a => { mat.opacity = alpha * a; }; g.free = () => mat.dispose(); return g; }   // sans prénom : le fantôme du tour idéal ou d'un record
+  const c = document.createElement('canvas'); c.width = 256; c.height = 64; const x = c.getContext('2d'); x.font = '700 40px system-ui, -apple-system, sans-serif'; x.textAlign = 'center'; x.textBaseline = 'middle'; x.lineWidth = 8; x.strokeStyle = 'rgba(15,16,20,.85)'; x.strokeText(name, 128, 34, 240); x.fillStyle = '#fff'; x.fillText(name, 128, 34, 240);
+  const tex = new THREE.CanvasTexture(c), lab = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, transparent: true, depthWrite: false })); tex.colorSpace = THREE.SRGBColorSpace; lab.scale.set(1.7, .425, 1); lab.position.y = 1.55; g.add(lab);
+  g.fade = a => { mat.opacity = alpha * a; lab.material.opacity = a; };
+  g.free = () => { mat.dispose(); tex.dispose(); lab.material.dispose(); };
   return g;
 }
 
