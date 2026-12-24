@@ -170,3 +170,49 @@ export function coach(T, L, corners, secs, recs, tgt, o) {
   const times = recs.map(r => r.time);
   return { n, rows, cr, mean: mean(times), best: Math.min(...times), ideal: rows.reduce((s, r) => s + r.time, 0), lost: rows.reduce((s, r) => s + Math.max(0, r.lost), 0) };
 }
+
+// ---------- Virage en boucle ----------
+// Une unité de travail = les virages d'une section : ceux qui s'enchaînent se travaillent ensemble, seul le temps de l'ensemble compte.
+// Le kart est posé quelques secondes avant, dans l'état exact du tour de référence (vitesse, appui, pneus). Le chrono court de g0, une
+// seconde avant le premier geste du virage (frein, lever de pied ou braquage), à g1, la sortie du dernier virage, avant que le virage
+// suivant ne commence. Ces passages lancés ne comptent ni pour les records ni pour les sections : on n'y entre pas comme dans un vrai tour.
+export function drillUnits(T, L, corners, secs, ref) {
+  const { N } = T, nc = corners.length, fw = (a, b) => ((b - a) % N + N) % N, rt = (a, b) => { const x = ref.t[b] - ref.t[a]; return x < 0 ? x + ref.time : x; };
+  // le premier geste d'un virage, sur le tour de référence, une fois les gaz remis après le virage d'avant
+  const act = k => { const c = corners[k], p = corners[(k - 1 + nc) % nc], lim = fw(p.a, c.a) || N; let q = 2, a = lim;
+    while (q < lim && ref.thr[(p.a + q) % N] < .9) q++;
+    for (; q < lim; q++) { const i = (p.a + q) % N; if (ref.brk[i] > .2 || ref.thr[i] < .5) { a = q; break; } }
+    const tn = fw(p.a, c.turn); if (tn > 2 && tn < a) a = tn; return (p.a + Math.max(3, Math.min(a, lim - 1))) % N; };
+  return secs.filter(s => s.cs.length).map(s => {
+    const cs = s.cs, last = cs[cs.length - 1], k0 = corners.indexOf(cs[0]), kn = corners.indexOf(last), p = corners[(k0 - 1 + nc) % nc];
+    const A = act(k0), g0 = (A - Math.min(Math.round(.9 * Math.max(5, ref.v[A]) / T.ds), Math.max(0, fw(p.a, A) - 2)) + N) % N;
+    const g1 = (last.a + Math.max(8, Math.min(fw(last.a, last.end), fw(last.a, act((kn + 1) % nc)) - 2))) % N;
+    // où poser le kart : 1,5 à 3,4 s avant le chrono, là où le tour de référence roule droit et à fond, sans freinage d'ici le chrono
+    let i0 = g0, best = 1e9;
+    for (let m = 4; m < N / 2; m++) {
+      const i = (g0 - m + N) % N, lead = rt(i, g0); if (lead < 1.5) continue; if (lead > 3.4) break; let sc = Math.abs(lead - 2.2) * .004;
+      for (let q = 0; q < m; q++) { const j = (i + q) % N; if (q < 12) sc += Math.abs(L.k[j]) + (ref.thr[j] < .9 ? .03 : 0); if (ref.brk[j] > .1) sc += .5; else if (ref.thr[j] < .5) sc += .1; }
+      if (sc < best) { best = sc; i0 = i; } }
+    return { k: s.k, cs, name: s.label[0].toUpperCase() + s.label.slice(1), i0, g0, g1, d0: fw(i0, g0), d1: fw(i0, g1), ref: rt(g0, g1), lead: rt(i0, g0), calm: best };
+  });
+}
+// L'état du kart du tour de référence au point de pose de chaque unité : le même tour que referenceLap, photographié au passage
+export function drillKarts(T, L, units) {
+  const { N } = T, c = placeKart(T, L, N - 30), out = units.map(() => null), snap = a => ({ c: { ...c, tb: c.tb.slice(), tf: c.tf.slice() }, a: { steer: a.steer, thr: a.thr, brk: a.brk } }); let h = N - 30, on = false, left = units.length;
+  for (let q = 0; q < 240 * 240 && left; q++) {
+    const l = P.locate(T, c.x, c.y, h), a = P.autopilot(T, L, c, l);
+    if (l.i !== h) { if (h > N * .8 && l.i < N * .2) { if (on) break; on = true; }
+      if (on) units.forEach((u, k) => { if (!out[k] && (l.i - u.i0 + N) % N < N / 2 && (u.i0 - h + N) % N < N / 2) { out[k] = snap(a); left--; } }); }
+    h = l.i; P.stepKart(c, a, DT, P.surfaceAt(T, l));
+  }
+  return out.map((o, k) => o || { c: placeKart(T, L, units[k].i0, ref0(L, units[k].i0)), a: { steer: 0, thr: 1, brk: 0 } });
+}
+const ref0 = (L, i) => L.v[i];
+// L'enregistrement d'un passage part du tour de référence : ce qui n'est pas parcouru reste neutre dans la comparaison
+export function drillRec(T, u, ref) { const { N } = T, r = newRec(N), t0 = ref.t[u.i0]; for (const f of FIELDS) r[f].set(ref[f]); for (let i = 0; i < N; i++) { const x = ref.t[i] - t0; r.t[i] = x < 0 ? x + ref.time : x; } r.time = 0; return r; }
+// Le verdict d'un passage : temps face à l'idéal, puis le virage de l'unité qui coûte le plus et ce qu'il faut y changer
+export function drillVerdict(T, L, u, rec, ref, time) {
+  const { N } = T, n = u.cs.length, gap = (a, b) => ((b - a) % N + N + N / 2) % N - N / 2, rt = (a, b) => { const x = ref.t[b] - ref.t[a]; return x < 0 ? x + ref.time : x; }, d = debrief(T, L, u.cs, rec, ref, null);
+  const parts = u.cs.map((c, q) => { const a = q ? c.start : u.g0, b = q < n - 1 ? c.end : u.g1; return { ...d[q], lost: rec.t[b] - rec.t[a] - rt(a, b) }; }), lost = time - u.ref, w = n > 1 ? parts.slice().sort((a, b) => b.lost - a.lost)[0] : parts[0];
+  return { time, lost, parts, w, brake: w.rb >= 0 && w.pb >= 0 ? gap(w.rb, w.pb) * T.ds : null, noBrake: w.rb >= 0 && w.pb < 0, extraBrake: w.rb < 0 && w.pb >= 0, vmin: w.vmin, vref: w.vref, vx: kmh(rec.v[u.g1]), vxr: kmh(ref.v[u.g1]), todo: (n > 1 ? w.c.name + ' : ' : '') + w.todo };
+}
