@@ -169,9 +169,17 @@ export const DECOR = {
 // ou une autre branche du circuit. Là où rien n'arrête avant 7 m, la pelouse devient molle à 4,5 m du bord
 // (T.soft) : on peut sortir large, on ne traverse pas pour couper.
 const CAP = 14, SOFT = 4.5, HALF = .15;
+// Vibreurs et tabliers dans la physique : [adhérence, vibration] de chaque revêtement (pavés, béton strié, blocs, tablier lisse, peinture, enrobé, sable)
+const KERB = { brick: [.93, .55], groove: [.9, 1], block: [.93, .7], apron: [.95, .15], red: [.9, 0], pale: [.92, 0], tar: [.98, 0], sand: [.8, .25] };
 export function applyDecor(T, D) {
-  if (!D?.walls) return T;
   const N = T.N, ix = i => ((Math.round(i) % N) + N) % N, sg = s => s === 'L' ? 1 : -1, W = s => s > 0 ? T.wl : T.wr;
+  if (D?.kerbs) {   // T.kerb : de chaque côté (0 = gauche, 1 = droite) et à chaque mètre, largeur roulable du vibreur (w) puis du tablier (aw), leur adhérence et leur vibration
+    const mk = () => [new Float32Array(N), new Float32Array(N)], K = T.kerb = { w: mk(), g: mk(), r: mk(), aw: mk(), ag: mk(), ar: mk() };
+    for (const [a, b, side, w = .6, style = 'brick', o = {}] of D.kerbs) { const sd = side === 'L' ? 0 : 1, len = Math.max(2, b - a), ta = q => Math.min(1, (q + .4) / 2.5, (len - q + .4) / 2.5), kk = KERB[style] || KERB.brick, ka = KERB[o.ap || 'apron'];
+      for (let q = 0; q <= len; q++) { const i = ix(a + q), wq = .04 + (o.off || 0) + w * ta(q); if (wq <= K.w[sd][i]) continue; K.w[sd][i] = wq; K.g[sd][i] = kk[0]; K.r[sd][i] = kk[1];
+        if (o.apron) { K.aw[sd][i] = o.apron * Math.sin(Math.PI * Math.min(1, q / len)) ** .7; K.ag[sd][i] = ka[0]; K.ar[sd][i] = ka[1]; } } }
+  }
+  if (!D?.walls) return T;
   const at = (q, s, off) => { const i = Math.floor(q), f = q - i, a = ix(i), b = ix(i + 1), n = s * (W(s)[a] * (1 - f) + W(s)[b] * f + off);
     return [(T.x[a] + T.nx[a] * n) * (1 - f) + (T.x[b] + T.nx[b] * n) * f, (T.y[a] + T.ny[a] * n) * (1 - f) + (T.y[b] + T.ny[b] * n) * f, T.z[a]]; };
   const segs = [];

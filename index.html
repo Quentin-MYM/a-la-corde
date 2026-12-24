@@ -23,7 +23,7 @@
     <canvas id="map"></canvas>
     <div id="clock"><b id="time">0,00</b><span id="delta"> </span></div><span id="sec" role="status"></span>
     <img id="hudImg" alt=""><div id="refs"><span id="ref"></span><span id="best"></span><span id="trk"></span></div>
-    <div id="speed"><b id="spd">0</b><small>km/h</small><span id="act" data-a="0">Gaz</span></div>
+    <div id="speed"><span id="tyres" role="img" aria-label="Température des pneus"><i></i><i></i><i></i><i></i></span><b id="spd">0</b><small>km/h</small><span id="act" data-a="0">Gaz</span></div>
     <div id="joy"><span class="ar">‹</span><span id="knob"></span><span class="ar">›</span></div>
     <div id="pl" class="ped"><span>Frein</span></div>
     <div id="pedals"><div id="pb" class="ped"><span>Frein</span></div><div id="pg" class="ped"><span>Gaz</span></div></div>
@@ -137,7 +137,8 @@
     <ul class="how"><li><i style="background:#21db52"></i><span><b>Vert</b> : accélère à fond.</span></li><li><i style="background:#ff940a"></i><span><b>Orange</b> : lève le pied, sans freiner.</span></li><li><i style="background:#ff211a"></i><span><b>Rouge</b> : freine.</span></li><li><i class="cone" style="--c:#1f6fe0"></i><span><b>Cône bleu</b> : commence à tourner ici.</span></li><li><i class="cone" style="--c:#ffd21a"></i><span><b>Cône jaune</b> : la corde, frôle ce point.</span></li></ul>
     <p>Les couleurs tiennent compte de ta vitesse réelle : si tu arrives trop vite, le rouge vient plus tôt.</p>
     <p>Pouce gauche n'importe où à gauche pour tourner. Pouce droit sur Gaz ou Frein : plus tu appuies haut, plus c'est fort. Comme sur le vrai SR4, le frein coupe les gaz.</p>
-    <p>Le kart réagit comme un vrai. Le frein n'agit que sur les roues arrière : tout en haut de la pédale (zone hachurée), elles se bloquent, le kart freine moins bien et part en travers. Un léger frein en entrée de virage le fait pivoter, trop de frein en appui le met en tête-à-queue. Trop braquer fait glisser l'avant : le kart tire tout droit et perd de la vitesse.</p>
+    <p>Le kart réagit comme un vrai. Le frein n'agit que sur les roues arrière : tout en haut de la pédale (zone hachurée), elles se bloquent, le kart freine moins bien et part en travers. Freiner en appui le fait pivoter un peu ; roues bloquées en virage, c'est le tête-à-queue. Trop braquer fait glisser l'avant : le kart tire tout droit et perd de la vitesse.</p>
+    <p>Les pneus, ce sont les quatre barres à côté de la vitesse. Bleu : froids, ils accrochent moins pendant le premier tour. Vert : en température. Orange puis rouge : tu glisses trop, ils surchauffent et accrochent moins. Écoute-les : ils frottent juste avant de décrocher. La piste accroche mieux sur la trajectoire, là où la gomme est déposée ; les vibreurs se prennent avec deux roues, ils secouent et accrochent un peu moins.</p>
     <p>Le fantôme bleu se choisit dans les réglages : le tour idéal, ton record, ou le record de la piste, c'est-à-dire le tour du joueur le plus rapide (hors invité), rejoué avec sa trajectoire. Le temps qu'il représente est en bleu en haut à droite.</p>
     <p>Dans les réglages : tourner en inclinant le téléphone comme un volant (frein sous le pouce gauche, gaz sous le droit), et le gaz automatique, où il ne reste qu'à freiner.</p>
     <p>Mode IRL : sur le vrai circuit, le téléphone en poche enregistre ta position et tes mouvements, puis le coach compare tes tours, section par section. Position du circuit : © les contributeurs d'OpenStreetMap.</p>

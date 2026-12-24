@@ -26,7 +26,16 @@ export const KART = {
   // valeurs équivalentes, mesurées sur le modèle complet, pour calculer la trajectoire idéale
   // aLat : appui maximal, gaz en partie ouverts (m/s²) ; aCoast : part qu'il en reste pied levé ; gg : appui perdu par m/s² de freinage ;
   // aBrake : freinage en ligne juste sous le blocage ; scrub : ce que coûte un virage
-  aLat: 10.8, aCoast: .84, gg: .82, aBrake: 5.0, scrub: 1
+  aLat: 10.8, aCoast: .84, gg: .82, aBrake: 5.0, scrub: 1,
+  // température des pneus (°C) : la gomme dure accroche moins à froid (premier tour) et quand on la fait surchauffer en glissant
+  tAmb: 20, tStart: 20, tWarm: 60,       // air et piste ; pneus au départ d'une session ; pneus en température
+  tLo: 43, tLoK: .005, tLoM: .12,        // sous 43 °C à cœur : −0,5 % d'adhérence par degré, jusqu'à −12 %
+  tHi: 85, tHiK: .0045, tHiM: .16,       // au-delà de 85 °C en surface : −0,45 % par degré, jusqu'à −16 %
+  heatB: 360, heatS: 340, heatCap: 1500, // chaleur qu'il faut pour un degré, à cœur et en surface (J/°C) ; au-delà de 1,5 kW le frottement ne chauffe plus que la surface
+  flash: 5, cool0: .008, cool1: .0015,   // temps (s) que met la surface à retomber ; refroidissement par l'air (1/s, et par m/s de vitesse)
+  // piste : gomme déposée là où passent les roues sur la trajectoire (rubA : demi-largeur pleine, rubB : dégradé, m), poussière ailleurs, davantage au bord
+  rubA: 1.1, rubB: .9, dust: .04, dustE: .03,
+  rumble: .3, pitch: .4                  // vibreur : part de la charge qui oscille sous une roue, pas des stries (m)
 };
 const G = KART, clamp = (x, a, b) => x < a ? a : x > b ? b : x, GRAV = 9.81;
 export const rpmAt = v => Math.abs(v) / G.rWheel * G.ratio * 9.549;
@@ -162,7 +171,8 @@ export function profile(T, off, grip = .97) {
 // relâcher nettement pour qu'il reparte. Freiner en appui prend sur l'adhérence latérale de l'arrière : le kart pivote, puis part en
 // tête-à-queue. Trop braquer fait dépasser leur pic aux pneus avant : le kart élargit et se freine.
 export const newKart = () => ({ x: 0, y: 0, psi: 0, u: 0, w: 0, r: 0, steer: 0, eng: 0, ax: 0, ay: 0, slide: 0, over: 0, wheel: 0, lift: 0, lock: 0, squeal: 0, vs: 0, rpm: 1500,
-  om: null, s0: 0, s1: 0, s2: 0, s3: 0, spin: 0 });   // om : vitesse de rotation de l'essieu arrière (rad/s) ; s0 à s3 : dérive établie de chaque pneu
+  om: null, s0: 0, s1: 0, s2: 0, s3: 0, spin: 0,      // om : vitesse de rotation de l'essieu arrière (rad/s) ; s0 à s3 : dérive établie de chaque pneu
+  tb: new Float32Array(4).fill(G.tWarm), tf: new Float32Array(4), ph: 0, rumble: 0, grass: 0, qf: 0, qr: 0 });   // tb, tf : température à cœur de chaque pneu et surchauffe de sa surface (°C)
 // Du volant à l'angle des roues, selon la vitesse. Autour du centre la direction reste douce et précise : la plage utile va jusqu'à
 // l'angle qui donne l'appui maximal. La fin de course braque au-delà de ce que les pneus avant peuvent tenir :
 // ils dépassent leur pic, le kart tire tout droit et se freine, comme quand on met trop de volant sur un vrai kart.
@@ -180,10 +190,25 @@ function tyre(sx, sy, lim, X, E, kx, ky, ex = 1) {
   const x = X * q, f = lim * Math.sin(1.5 * Math.atan(x - E * (x - Math.atan(x)))) / q; tx_ = f * a * ex; ty_ = f * b;
 }
 const XF = 2.075, EF = .36, XR = 2.28, ER = .49, V0 = 1.5, EPS = 1e-3;
-const grassAt = out => clamp((out - .25) / .3, 0, 1);   // une roue garde l'adhérence de la piste jusqu'à 25 cm au-delà du bord (vibreur), puis c'est l'herbe
+// Le sol sous une roue, à y mètres de l'axe de la piste (gauche positif). gg_ : part d'herbe, gm_ : adhérence du sol dur, gr_ : vibration.
+// Sur la piste : gomme là où passent les roues sur la trajectoire, poussière ailleurs. Au-delà du bord : vibreur ou tablier s'il y en a un
+// (un peu moins d'adhérence, et des stries qui secouent), sinon 25 cm de sol ferme, puis l'herbe.
+let gg_ = 0, gm_ = 1, gr_ = 0;
+function ground(surf, y) {
+  const oL = y - surf.wl, oR = -surf.wr - y, sd = oL > oR ? 0 : 1, o = sd ? oR : oL, K = surf.K, i = surf.i;
+  gm_ = surf.ln === undefined ? 1 : 1 - clamp((Math.abs(y - surf.ln) - G.rubA) / G.rubB, 0, 1) * (G.dust + G.dustE * clamp(1 + o / .6, 0, 1));
+  gg_ = gr_ = 0; if (o <= 0) return;
+  let pav = .25;
+  if (K) { const kw = K.w[sd][i], aw = K.aw[sd][i];
+    if (o < kw) { gm_ *= K.g[sd][i]; gr_ = K.r[sd][i]; } else if (o < kw + aw) { gm_ *= K.ag[sd][i]; gr_ = K.ar[sd][i]; }
+    if (kw + aw > pav) pav = kw + aw; }
+  gg_ = clamp((o - pav) / .3, 0, 1); gr_ *= 1 - gg_;
+}
+const hp_ = new Float64Array(4);   // chaleur que le frottement donne à chaque pneu (W)
 export function stepKart(c, inp, dt, surf) {
   const g = GRAV, m = G.mass, L = G.wheelbase, rw = G.rWheel, hF = G.trackF / 2, hR = G.track / 2, V = Math.hypot(c.u, c.w);
   if (c.om == null) c.om = c.u / rw;
+  if (!c.tb) { c.tb = new Float32Array(4).fill(G.tWarm); c.tf = new Float32Array(4); c.ph = 0; }
   c.steer += clamp(inp.steer - c.steer, -8 * dt, 8 * dt);
   // La démultiplication suit la vitesse, mais avec du retard quand on ralentit : pendant un freinage, volant tenu, les roues gardent
   // presque leur angle, comme avec un vrai volant, et le virage se desserre de lui-même à mesure que le kart ralentit.
@@ -204,13 +229,20 @@ export function stepKart(c, inp, dt, surf) {
   let TR = (1 - G.rollF) * roll / (2 * hR) + jk, TF = G.rollF * roll / (2 * hF) - jk * hR / hF;
   const eR = TR - clamp(TR, -FzR / 2, FzR / 2); TR -= eR; TF += eR * hR / hF;
   const eF = TF - clamp(TF, -FzF / 2, FzF / 2); TF -= eF; TR = clamp(TR + eF * hF / hR, -FzR / 2, FzR / 2);
-  const z0 = FzF / 2 - TF, z1 = FzF / 2 + TF, z2 = FzR / 2 - TR, z3 = FzR / 2 + TR;
+  let z0 = FzF / 2 - TF, z1 = FzF / 2 + TF, z2 = FzR / 2 - TR, z3 = FzR / 2 + TR;
   // --- sol sous chaque roue ---
-  let g0 = 0, g1 = 0, g2 = 0, g3 = 0, each = surf.wl !== undefined;
-  if (each) { const n = surf.n, o = y => Math.max(y - surf.wl, -surf.wr - y), fa = -G.a * hy, fb = G.b * hy;
-    g0 = grassAt(o(n + fa + hF * hx)); g1 = grassAt(o(n + fa - hF * hx)); g2 = grassAt(o(n + fb + hR * hx)); g3 = grassAt(o(n + fb - hR * hx)); }
-  const mu = i => each ? 1 - .46 * i : surf.grip, ls = G.ls, lsf = (z, w0) => clamp(1 - ls * (z / w0 - 1), .7, 1.2);   // un pneu plus chargé adhère un peu moins bien en proportion
-  const l0 = mu(g0) * G.muF * lsf(z0, w0f) * z0, l1 = mu(g1) * G.muF * lsf(z1, w0f) * z1, l2 = mu(g2) * G.muR * lsf(z2, w0r) * z2, l3 = mu(g3) * G.muR * lsf(z3, w0r) * z3;
+  let g0 = 0, g1 = 0, g2 = 0, g3 = 0, m0 = 1, m1 = 1, m2 = 1, m3 = 1, r0 = 0, r1 = 0, r2 = 0, r3 = 0; const each = surf.wl !== undefined;
+  if (each) { const n = surf.n, fa = -G.a * hy, fb = G.b * hy;
+    ground(surf, n + fa + hF * hx); g0 = gg_; m0 = gm_; r0 = gr_; ground(surf, n + fa - hF * hx); g1 = gg_; m1 = gm_; r1 = gr_;
+    ground(surf, n + fb + hR * hx); g2 = gg_; m2 = gm_; r2 = gr_; ground(surf, n + fb - hR * hx); g3 = gg_; m3 = gm_; r3 = gr_; }
+  // sur les stries d'un vibreur la roue rebondit : sa charge oscille, au rythme de la vitesse
+  if (r0 + r1 + r2 + r3 > 0) { const A = G.rumble, ph = c.ph = (c.ph + V * dt * 6.2832 / G.pitch) % 6283.2;
+    z0 *= 1 + A * r0 * Math.sin(ph); z1 *= 1 + A * r1 * Math.sin(ph + 2.1); z2 *= 1 + A * r2 * Math.sin(ph + 1.3); z3 *= 1 + A * r3 * Math.sin(ph + 3.6); }
+  c.rumble = Math.max(r0, r1, r2, r3) * clamp(V / 5, 0, 1); c.grass = (g0 + g1 + g2 + g3) / 4;
+  // température : un pneu froid à cœur ou surchauffé en surface accroche moins
+  const tb = c.tb, tf = c.tf, tg = i => 1 - clamp((G.tLo - tb[i]) * G.tLoK, 0, G.tLoM) - clamp((tb[i] + tf[i] - G.tHi) * G.tHiK, 0, G.tHiM);
+  const mu = (gr, md) => each ? (1 - .46 * gr) * md : surf.grip, ls = G.ls, lsf = (z, w0) => clamp(1 - ls * (z / w0 - 1), .7, 1.2);   // un pneu plus chargé adhère un peu moins bien en proportion
+  const l0 = mu(g0, m0) * tg(0) * G.muF * lsf(z0, w0f) * z0, l1 = mu(g1, m1) * tg(1) * G.muF * lsf(z1, w0f) * z1, l2 = mu(g2, m2) * tg(2) * G.muR * lsf(z2, w0r) * z2, l3 = mu(g3, m3) * tg(3) * G.muR * lsf(z3, w0r) * z3;
   let Fx = 0, Fy = 0, Mz = 0;
   // --- pneus avant : ils roulent librement, chacun braqué selon son rayon de virage (épure de direction) ---
   const kyF = 1 / Math.tan(G.pkF), kyR = 1 / Math.tan(G.pkR), tn = Math.tan(d), vyf = c.w + G.a * c.r, rel = (v, len) => 1 - Math.exp(-dt * Math.max(Math.abs(v), 3) / len);
@@ -219,8 +251,8 @@ export function stepKart(c, inp, dt, surf) {
     const sg = i ? -1 : 1, di = Math.atan(L * tn / (L - sg * hF * tn)), cd = Math.cos(di), sd = Math.sin(di), vxb = c.u - sg * c.r * hF;
     const vxw = vxb * cd + vyf * sd, raw = -(-vxb * sd + vyf * cd) / Math.max(Math.abs(vxw), V0);
     let s = i ? c.s1 : c.s0; s += (raw - s) * rel(vxw, G.relF); if (i) c.s1 = s; else c.s0 = s;
-    const lim = i ? l1 : l0; tyre(0, s + G.relK * (raw - s), lim, XF, EF, 0, kyF);
-    Fx -= ty_ * sd; Fy += ty_ * cd; Mz += ty_ * (G.a * cd + sg * hF * sd); qF += tq_ * lim;
+    const lim = i ? l1 : l0, se = s + G.relK * (raw - s); tyre(0, se, lim, XF, EF, 0, kyF);
+    Fx -= ty_ * sd; Fy += ty_ * cd; Mz += ty_ * (G.a * cd + sg * hF * sd); qF += tq_ * lim; hp_[i] = Math.abs(ty_ * se) * Math.max(Math.abs(vxw), V0);
   }
   qF /= l0 + l1 + 1;
   // --- essieu arrière : une seule vitesse de rotation pour les deux roues ---
@@ -238,6 +270,10 @@ export function stepKart(c, inp, dt, surf) {
   sL = (om * rw - vxL) / vL; sR = (om * rw - vxR) / vR;
   tyre(sL, syL, l2, XR, ER, kyR, kyR, G.muX); const FxL = tx_, FyL = ty_, qL = tq_; tyre(sR, syR, l3, XR, ER, kyR, kyR, G.muX); const FxR = tx_, FyR = ty_, qR = (qL * l2 + tq_ * l3) / (l2 + l3 + 1);
   Fx += FxL + FxR; Fy += FyL + FyR; Mz += -G.b * (FyL + FyR) + hR * (FxR - FxL);
+  // --- température des pneus : le frottement chauffe la gomme, vite en surface, lentement à cœur ; l'air la refroidit ---
+  hp_[2] = Math.abs(FxL * (om * rw - vxL)) + Math.abs(FyL * syL) * vL; hp_[3] = Math.abs(FxR * (om * rw - vxR)) + Math.abs(FyR * syR) * vR;
+  { const kc = dt * (G.cool0 + G.cool1 * V), hb = dt / G.heatB, hs = dt / G.heatS, kf = dt / G.flash;
+    for (let i = 0; i < 4; i++) { tb[i] += Math.min(hp_[i], G.heatCap) * hb - (tb[i] - G.tAmb) * kc; tf[i] += hp_[i] * hs - tf[i] * kf; } }
   // --- herbe : elle freine chaque roue qui y roule, ce qui tire le kart de ce côté ---
   if (each ? g0 + g1 + g2 + g3 > 0 : surf.drag > 0) {
     const q = m / 4, dg = i => each ? 2.6 * i : surf.drag, f = (px, py, k) => { if (!k) return; const vx = c.u - c.r * py, vy = c.w + c.r * px, e = -q * k / (Math.hypot(vx, vy) + .5); Fx += e * vx; Fy += e * vy; Mz += px * e * vy - py * e * vx; };
@@ -253,7 +289,7 @@ export function stepKart(c, inp, dt, surf) {
   const f = Math.min(1, dt * 14); c.ax += (ax - c.ax) * f; c.ay += (ay - c.ay) * f;
   // essieu bloqué (ou presque) : il tourne bien moins vite que le kart n'avance ; spin : il tourne plus vite (patinage)
   const sl = Math.abs(c.u) > 1 ? (om * rw - c.u) / Math.abs(c.u) : 0; c.lock = c.u > 1 ? clamp((-sl - .45) / .35, 0, 1) : 0; c.spin = clamp((sl - .2) / .5, 0, 1);
-  c.slide = Math.min(2.5, Math.max(0, qR - 1)); c.over = Math.max(0, qF - 1);
+  c.slide = Math.min(2.5, Math.max(0, qR - 1)); c.over = Math.max(0, qF - 1); c.qf = qF; c.qr = qR;   // glissement de chaque essieu, 1 = au pic d'adhérence
   c.squeal = Math.max(c.lock, clamp((Math.max(qF, qR) - .7) / .9, 0, 1));   // les pneus se font entendre dès l'approche de la limite
   c.rpm = Math.max(rpmAt(om * rw), G.idle + (G.stall - G.idle) * c.eng);    // essieu bloqué : l'embrayage décolle, le moteur retombe au ralenti
 }
@@ -279,7 +315,7 @@ export function surfaceAt(T, loc) {
   const g = clamp((out + .1) / .8, 0, 1); // 0 = piste, 1 = les quatre roues dans l'herbe
   // pelouse ouverte, sans barrière : loin de la piste le sol est mou et le kart s'y enlise (on ne coupe pas à travers), T.soft dit à partir d'où
   const so = T.soft ? T.soft[loc.n > 0 ? 0 : 1][loc.i] : 0, mud = so ? 1.5 * clamp((out - so) / 1.5, 0, 1) : 0;
-  return { grip: 1 - .46 * g, drag: 2.6 * g, mud, out, n: loc.n, wl: l, wr: r, slope: lerpAt(T, T.sl, loc.i, loc.f), kv: T.kv[loc.i], tx: T.tx[loc.i], ty: T.ty[loc.i] };
+  return { grip: 1 - .46 * g, drag: 2.6 * g, mud, out, n: loc.n, wl: l, wr: r, i: loc.i, K: T.kerb, ln: T.line ? lerpAt(T, T.line, loc.i, loc.f) : undefined, slope: lerpAt(T, T.sl, loc.i, loc.f), kv: T.kv[loc.i], tx: T.tx[loc.i], ty: T.ty[loc.i] };
 }
 export const FLAT = { grip: 1, drag: 0, out: -1, slope: 0, kv: 0, tx: 1, ty: 0 };
 // Pilote automatique : suit la ligne idéale (démo et tour de référence)
